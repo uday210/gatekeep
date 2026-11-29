@@ -72,6 +72,15 @@ export function createOidc(deps: OidcDeps) {
       clientAuthMethods: ['client_secret_basic', 'client_secret_post', 'none'],
       pkce: { required: (_ctx, client) => client.clientAuthMethod === 'none' },
       extraClientMetadata: { properties: ['gk_app_id'] },
+      // Browser apps (SPAs) call the token/userinfo endpoints cross-origin: allow only their own redirect origins.
+      clientBasedCORS: (_ctx, origin, client) =>
+        client.redirectUris?.some((u) => {
+          try {
+            return new URL(u).origin === origin;
+          } catch {
+            return false;
+          }
+        }) ?? false,
       features: {
         devInteractions: { enabled: false },
         revocation: { enabled: true },

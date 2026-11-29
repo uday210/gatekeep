@@ -2,6 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import type { Kek } from '../crypto/kek.js';
 import type { Db } from '../db/client.js';
 import { applications, oidcClients, oidcPayloads } from '../db/schema.js';
+import { connectorById } from '../connectors.js';
 
 type Payload = Record<string, unknown> & { grantId?: string; userCode?: string; uid?: string; consumed?: number };
 
@@ -92,6 +93,7 @@ async function findClient(db: Db, kek: Kek, tenantId: string, clientId: string) 
     client_id: c.clientId,
     ...(c.clientSecretEnc ? { client_secret: kek.decrypt(c.clientSecretEnc, `client:${c.appId}`) } : {}),
     client_name: a.name,
+    application_type: connectorById(a.connector).applicationType ?? 'web',
     redirect_uris: c.redirectUris,
     post_logout_redirect_uris: c.postLogoutRedirectUris,
     grant_types: c.grantTypes,

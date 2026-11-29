@@ -17,6 +17,7 @@ import { createKek } from './crypto/kek.js';
 import { createMfa } from './auth/mfa.js';
 import { createOidc } from './oidc/provider.js';
 import { oidcProtocolRoutes } from './oidc/routes.js';
+import { CSS, JS, LOGO_SVG } from './views/assets.js';
 
 export async function buildServer() {
   const cfg = loadConfig();
@@ -56,6 +57,17 @@ export async function buildServer() {
     if (status >= 500) req.log.error({ err }, 'unhandled error');
     return reply.code(status).send({ error: status >= 500 ? 'internal_error' : err.message });
   });
+
+  // Static design-system assets (versioned URLs, so they can be cached for a long time).
+  app.get('/assets/logo.svg', { config: { rateLimit: false } }, async (_req, reply) =>
+    reply.type('image/svg+xml').header('cache-control', 'public, max-age=86400').send(LOGO_SVG),
+  );
+  for (const [path, body, type] of [['/assets/gk.css', CSS, 'text/css'], ['/assets/gk.js', JS, 'text/javascript']] as const) {
+    app.get(path, { config: { rateLimit: false } }, async (_req, reply) =>
+      reply.type(`${type}; charset=utf-8`).header('cache-control', 'public, max-age=31536000, immutable').send(body),
+    );
+  }
+  app.get('/', async (_req, reply) => reply.redirect('/admin'));
 
   app.get('/healthz', async (_req, reply) => {
     try {

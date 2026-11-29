@@ -6,7 +6,10 @@ import type { TenantSettings } from '../db/schema.js';
 import { tenantAdmins, tenants, users } from '../db/schema.js';
 import { sendInvite, type InviteDeps } from '../invites.js';
 import { invalidateTenant, RESERVED_SLUGS, systemTenantLoader } from '../tenancy.js';
-import { consolePage, html, type Raw } from '../views/html.js';
+import { copyable, html, monogram, shell, type Raw } from '../views/html.js';
+import { icon } from '../views/icons.js';
+import { platformNav } from '../views/nav.js';
+import { auditLogs } from '../db/schema.js';
 import { guard, registerAuthPages, type AuthArea } from './auth-pages.js';
 
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/;
@@ -38,21 +41,51 @@ export const platformRoutes =
     registerAuthPages(app, deps, area);
     const superAdmin = guard(area, (a) => a.isSuperAdmin);
 
-    const send = (req: FastifyRequest, reply: FastifyReply, title: string, body: Raw, status = 200) =>
-      reply
+    const send = (req: FastifyRequest, reply: FastifyReply, title: string, body: Raw, status = 200, active = 'orgs') => {
+      const u = req.auth!.user;
+      return reply
         .code(status)
         .type('text/html')
         .header('cache-control', 'no-store')
         .send(
-          consolePage({
+          shell({
             title,
-            subtitle: `Platform admin · ${req.auth!.user.email}`,
+            user: { email: u.email, name: [u.givenName, u.familyName].filter(Boolean).join(' ') || null },
             csrf: reply.generateCsrf(),
             logoutAction: '/admin/logout',
-            nav: html`<a href="/admin">Organizations</a><a href="/admin/security">Security</a>`,
+            homeHref: '/admin',
+            nav: platformNav,
+            active,
+            menuLinks: [{ href: '/admin/security', label: 'Account security', icon: 'key' }],
             body,
           }),
         );
+    };
+
+    // ── Platform activity (all orgs) ────────────────────────────────
+    app.get('/activity', { preHandler: superAdmin }, async (req, reply) => {
+      const rows = await db
+        .select({ event: auditLogs.event, createdAt: auditLogs.createdAt, actor: users.email, org: tenants.name, ip: auditLogs.ip })
+        .from(auditLogs)
+        .leftJoin(users, eq(users.id, auditLogs.actorUserId))
+        .leftJoin(tenants, eq(tenants.id, auditLogs.tenantId))
+        .orderBy(desc(auditLogs.createdAt))
+        .limit(150);
+      return send(
+        req,
+        reply,
+        'Activity',
+        html`<div class="page-head"><div><h1>Activity</h1><p>The latest events across all organizations.</p></div></div>
+        <div class="card" style="padding:8px 16px"><div class="table-wrap"><table>
+          <thead><tr><th>When</th><th>Event</th><th>Organization</th><th>Actor</th><th>IP</th></tr></thead>
+          <tbody>${rows.map(
+            (r) => html`<tr><td class="muted" style="white-space:nowrap">${r.createdAt.toISOString().replace('T', ' ').slice(0, 16)}</td>
+              <td><code>${r.event}</code></td><td>${r.org ?? '—'}</td><td>${r.actor ?? '—'}</td><td class="muted">${r.ip ?? ''}</td></tr>`,
+          )}</tbody></table></div></div>`,
+        200,
+        'activity',
+      );
+    });
 
     // ── Organizations list ──────────────────────────────────────────
     app.get('/', { preHandler: superAdmin }, async (req, reply) => {
@@ -63,7 +96,7 @@ export const platformRoutes =
           slug: tenants.slug,
           status: tenants.status,
           createdAt: tenants.createdAt,
-          userCount: sql<number>`(select count(*)::int from ${users} where ${users.tenantId} = ${tenants.id})`,
+          userCount: sql<number>`(select count(*)::int from users u where u.tenant_id = "tenants"."id")`,
         })
         .from(tenants)
         .where(eq(tenants.isSystem, false))
@@ -73,16 +106,17 @@ export const platformRoutes =
         req,
         reply,
         'Organizations',
-        html`<section class="card">
-          <div class="row"><h2>${rows.length} organization${rows.length === 1 ? '' : 's'}</h2>
-            <a class="btn" href="/admin/orgs/new">New organization</a></div>
+        html`<div class="page-head"><div><h1>Organizations</h1><p>Each organization has its own users, apps and sign-in page.</p></div>
+          <a class="btn" href="/admin/orgs/new">${icon('plus', 16)} New organization</a></div>
+        <section class="card">
+          <div class="row"><h2>${rows.length} organization${rows.length === 1 ? '' : 's'}</h2></div>
           ${rows.length === 0
             ? html`<p class="muted">No organizations yet. Create the first one to invite its admin.</p>`
             : html`<div class="table-wrap"><table>
                 <thead><tr><th>Name</th><th>Slug</th><th>Users</th><th>Status</th><th>Created</th></tr></thead>
                 <tbody>${rows.map(
                   (r) => html`<tr>
-                    <td><a href="/admin/orgs/${r.id}">${r.name}</a></td>
+                    <td><a class="cell-app" href="/admin/orgs/${r.id}">${monogram(r.name.slice(0, 1).toUpperCase(), '#4c5fd5')}<strong>${r.name}</strong></a></td>
                     <td><code>${r.slug}</code></td>
                     <td>${r.userCount}</td>
                     <td><span class="badge ${r.status}">${r.status}</span></td>
@@ -98,7 +132,9 @@ export const platformRoutes =
         req,
         reply,
         'New organization',
-        html`<section class="card" style="max-width:640px">
+        html`<a class="back" href="/admin">${icon('arrowLeft', 16)} Back to organizations</a>
+        <div class="page-head"><div><h1>New organization</h1><p>Creates the org and invites its first admin.</p></div></div>
+        <section class="card" style="max-width:720px">
           ${error ? html`<div class="err" role="alert">${error}</div>` : ''}
           <form method="post" action="/admin/orgs">
             <input type="hidden" name="_csrf" value="${reply.generateCsrf()}">
@@ -119,7 +155,7 @@ export const platformRoutes =
               <div><label for="adminFamilyName">Last name</label>
                 <input id="adminFamilyName" name="adminFamilyName" maxlength="100" value="${v.adminFamilyName ?? ''}"></div>
             </div>
-            <button type="submit">Create organization and send invite</button>
+            <div class="actions"><button type="submit">Create organization and send invite</button></div>
           </form></section>`,
         error ? 400 : 200,
       );
@@ -188,7 +224,10 @@ export const platformRoutes =
         req,
         reply,
         org.name,
-        html`${notice ? html`<div class="ok" role="status">${notice}</div>` : ''}
+        html`<a class="back" href="/admin">${icon('arrowLeft', 16)} Back to organizations</a>
+        <div class="app-head">${monogram(org.name.slice(0, 1).toUpperCase(), '#4c5fd5', 'lg')}<div><h1>${org.name}</h1>
+          <div class="meta"><span class="chip">${org.slug}</span><span class="badge ${org.status}">${org.status}</span></div></div></div>
+        ${notice ? html`<div class="ok" role="status">${notice}</div>` : ''}
         <section class="card">
           <div class="row"><h2>Details</h2>
             <form method="post" action="/admin/orgs/${org.id}/status" class="inline">
@@ -199,7 +238,7 @@ export const platformRoutes =
           <dl>
             <dt>Status</dt><dd><span class="badge ${org.status}">${org.status}</span></dd>
             <dt>Slug</dt><dd><code>${org.slug}</code></dd>
-            <dt>Login URL</dt><dd><a href="${loginUrl}">${loginUrl}</a></dd>
+            <dt>Login URL</dt><dd>${copyable(loginUrl)}</dd>
             <dt>Users</dt><dd>${userCount}</dd>
             <dt>Created</dt><dd>${fmtDate(org.createdAt)}</dd>
           </dl>

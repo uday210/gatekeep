@@ -7,7 +7,8 @@ import type { Db } from '../db/client.js';
 import { eq } from 'drizzle-orm';
 import { actionTokens, users } from '../db/schema.js';
 import type { Tenant } from '../tenancy.js';
-import { consolePage, html, page, raw, type Raw } from '../views/html.js';
+import { html, page, raw, shell, type Raw } from '../views/html.js';
+import { orgAdminNav, platformNav } from '../views/nav.js';
 import type { AuthArea } from './auth-pages.js';
 
 export type MfaDeps = { db: Db; sessions: SessionStore; mfa: Mfa; secureCookies: boolean };
@@ -237,14 +238,21 @@ export function registerMfaPages(app: FastifyInstance, deps: MfaDeps, area: Auth
     const left = enrolled ? await mfa.unusedRecoveryCodeCount(a.user.id) : 0;
     const csrf = reply.generateCsrf();
     const base = area.base(tenant);
+    const isPlatform = area.kind === 'platform';
     return noStore(reply).send(
-      consolePage({
-        title: 'Security',
-        subtitle: a.user.email,
+      shell({
+        title: 'Account security',
+        org: isPlatform ? undefined : { name: tenant.name, tag: tenant.slug },
+        user: { email: a.user.email, name: [a.user.givenName, a.user.familyName].filter(Boolean).join(' ') || null },
         csrf,
         logoutAction: `${base}/logout`,
-        nav: html`<a href="${area.landing(tenant)}">Back</a>`,
-        body: html`${notice ?? ''}<section class="card">
+        homeHref: area.landing(tenant),
+        nav: isPlatform ? platformNav : a.isOrgAdmin ? orgAdminNav(base) : undefined,
+        active: 'account',
+        topLinks: !isPlatform && !a.isOrgAdmin ? [{ href: `${base}/dashboard`, label: 'My apps' }] : [],
+        menuLinks: isPlatform ? [] : [{ href: `${base}/dashboard`, label: 'My apps', icon: 'logIn' }],
+        body: html`<div class="page-head"><div><h1>Account security</h1><p>${a.user.email}</p></div></div>
+        ${notice ?? ''}<section class="card">
           <div class="row"><h2>Authenticator app</h2>
             ${enrolled ? html`<span class="badge active">On</span>` : html`<span class="badge">Off</span>`}</div>
           ${enrolled

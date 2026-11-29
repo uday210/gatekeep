@@ -5,7 +5,11 @@ import { idpSessions, mfaFactors, tenantAdmins, tenants, userCredentials, users,
 import { sendInvite, type InviteDeps } from '../invites.js';
 import { invalidateTenant } from '../tenancy.js';
 import { effectiveFederationId, parseFederationId } from '../users.js';
-import { consolePage, html, type Raw } from '../views/html.js';
+import { copyable, html, monogram, shell, type Raw } from '../views/html.js';
+import { icon, type IconName } from '../views/icons.js';
+import { orgAdminNav } from '../views/nav.js';
+import { appAssignments, applications, auditLogs } from '../db/schema.js';
+import { desc } from 'drizzle-orm';
 import { guard, type AuthArea } from './auth-pages.js';
 import type { MfaDeps } from './mfa-pages.js';
 
@@ -21,20 +25,27 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
   const { db, mfa } = deps;
   const orgAdmin = guard(area, (a) => a.isOrgAdmin);
 
-  const send = (req: FastifyRequest, reply: FastifyReply, title: string, body: Raw, status = 200) => {
+  const send = (req: FastifyRequest, reply: FastifyReply, title: string, body: Raw, status = 200, active = 'users') => {
     const base = area.base(req.tenant);
+    const u = req.auth!.user;
     return reply
       .code(status)
       .type('text/html')
       .header('cache-control', 'no-store')
       .send(
-        consolePage({
-          title: `${req.tenant.name} · ${title}`,
-          subtitle: `Org admin · ${req.auth!.user.email}`,
+        shell({
+          title,
+          org: { name: req.tenant.name, tag: req.tenant.slug },
+          user: { email: u.email, name: [u.givenName, u.familyName].filter(Boolean).join(' ') || null },
           csrf: reply.generateCsrf(),
           logoutAction: `${base}/logout`,
-          nav: html`<a href="${base}/admin/users">Users</a><a href="${base}/admin/apps">Applications</a><a href="${base}/admin/settings">Settings</a>
-            <a href="${base}/dashboard">My apps</a><a href="${base}/security">Security</a>`,
+          homeHref: `${base}/admin`,
+          nav: orgAdminNav(base),
+          active,
+          menuLinks: [
+            { href: `${base}/dashboard`, label: 'My apps', icon: 'logIn' },
+            { href: `${base}/security`, label: 'Account security', icon: 'key' },
+          ],
           body,
         }),
       );
@@ -45,7 +56,92 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
 
   const endSessions = (userId: string) => db.delete(idpSessions).where(eq(idpSessions.userId, userId));
 
-  app.get('/admin', { preHandler: orgAdmin }, async (req, reply) => reply.redirect(`${area.base(req.tenant)}/admin/users`));
+  // ── Home ────────────────────────────────────────────────────────
+  app.get('/admin', { preHandler: orgAdmin }, async (req, reply) => {
+    const base = area.base(req.tenant);
+    const t = req.tenant;
+    const weekAgo = new Date(Date.now() - 7 * 24 * 3600_000);
+    const [stats] = await db
+      .select({
+        users: sql<number>`(select count(*)::int from ${users} where ${users.tenantId} = ${t.id} and ${users.status} <> 'suspended')`,
+        invited: sql<number>`(select count(*)::int from ${users} where ${users.tenantId} = ${t.id} and ${users.status} = 'invited')`,
+        apps: sql<number>`(select count(*)::int from ${applications} where ${applications.tenantId} = ${t.id})`,
+        assignments: sql<number>`(select count(*)::int from ${appAssignments} where ${appAssignments.tenantId} = ${t.id})`,
+        sso7d: sql<number>`(select count(*)::int from ${auditLogs} where ${auditLogs.tenantId} = ${t.id} and ${auditLogs.event} = 'app.sso' and ${auditLogs.createdAt} >= ${weekAgo.toISOString()}::timestamptz)`,
+        mfaUsers: sql<number>`(select count(distinct f.user_id)::int from mfa_factors f join users u on u.id = f.user_id where u.tenant_id = ${t.id} and f.verified_at is not null)`,
+      })
+      .from(sql`(select 1) as x`);
+    const s0 = stats ?? { users: 0, invited: 0, apps: 0, assignments: 0, sso7d: 0, mfaUsers: 0 };
+    const mode = t.settings.mfa?.mode ?? 'optional';
+    const nextStep = (ico: IconName, title: string, text: string, done: boolean, href: string, cta: string) =>
+      html`<div class="step"><span class="ico">${icon(ico, 22)}</span><div style="flex:1">
+        <h3>${title}</h3><p>${text}</p>
+        ${done ? html`<span class="done">${icon('check', 16)} Done</span> <a href="${href}" style="margin-left:12px;font-size:14px">${cta}</a>` : html`<a class="btn secondary sm" href="${href}">${cta}</a>`}
+      </div></div>`;
+    const art = [['SF', '#00A1E0'], ['Gf', '#F46800'], ['Sl', '#4A154B'], ['Z', '#0B5CFF'], ['GH', '#24292F'], ['aws', '#232F3E'], ['G', '#1a73e8'], ['At', '#0052CC']];
+    return send(
+      req,
+      reply,
+      'Home',
+      html`<div class="page-head"><div><h1>Welcome, ${req.auth!.user.givenName ?? 'admin'}</h1><p>Here's how ${t.name} is set up.</p></div></div>
+      <div class="grid grid-4" style="margin-bottom:24px">
+        <div class="stat"><div class="n">${s0.users}</div><div class="l">Users${s0.invited ? ` · ${s0.invited} invited` : ''}</div></div>
+        <div class="stat"><div class="n">${s0.apps}</div><div class="l">Applications</div></div>
+        <div class="stat"><div class="n">${s0.sso7d}</div><div class="l">App sign-ins, last 7 days</div></div>
+        <div class="stat"><div class="n">${s0.mfaUsers}</div><div class="l">Users with two-step verification</div></div>
+      </div>
+      <div class="hero"><div><h2>${s0.apps > 0 ? 'Connect another app' : 'Connect your first app'}</h2>
+          <p>Use a prebuilt integration like Salesforce, or connect any app that speaks OpenID Connect, with a step-by-step quickstart.</p>
+          <div class="actions"><a class="btn" href="${base}/admin/apps/new">${icon('plus', 16)} Create application</a>
+            <a class="btn secondary" href="${base}/admin/apps">View applications</a></div></div>
+        <div class="hero-art" aria-hidden="true">${art.map(([m, c]) => html`<span style="background:${c!}">${m!}</span>`)}</div></div>
+      <div class="section-title">Next steps</div>
+      <div class="grid grid-2">
+        ${nextStep('apps', 'Add an application', 'Connect Salesforce, Grafana or your own app.', s0.apps > 0, `${base}/admin/apps/new`, s0.apps > 0 ? 'Add another' : 'Create application')}
+        ${nextStep('users', 'Invite your team', 'Invited people set their own password from an email link.', s0.users > 1, `${base}/admin/users`, s0.users > 1 ? 'Manage users' : 'Invite users')}
+        ${nextStep('logIn', 'Give people access', 'Assign users to apps so the apps appear on their dashboard.', s0.assignments > 0, `${base}/admin/apps`, 'Assign users')}
+        ${nextStep('shield', 'Require two-step verification', 'Protect every account with an authenticator app.', mode === 'required', `${base}/admin/security`, mode === 'required' ? 'Review policy' : 'Set policy')}
+      </div>
+      <div class="section-title">Your sign-in page</div>
+      <div class="card"><div class="row" style="margin:0"><div><strong>Share this link with your users</strong>
+        <div class="hint" style="margin:0">They sign in here and see their apps.</div></div>
+        ${copyable(`${deps.cfg.PUBLIC_URL}/t/${t.slug}/login`)}</div></div>`,
+      200,
+      'home',
+    );
+  });
+
+  // ── Activity ────────────────────────────────────────────────────
+  app.get('/admin/activity', { preHandler: orgAdmin }, async (req, reply) => {
+    const rows = await db
+      .select({ event: auditLogs.event, createdAt: auditLogs.createdAt, actor: users.email, ip: auditLogs.ip, metadata: auditLogs.metadata, targetType: auditLogs.targetType, targetId: auditLogs.targetId })
+      .from(auditLogs)
+      .leftJoin(users, eq(users.id, auditLogs.actorUserId))
+      .where(eq(auditLogs.tenantId, req.tenant.id))
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(100);
+    const appNames = new Map(
+      (await db.select({ id: applications.id, name: applications.name }).from(applications).where(eq(applications.tenantId, req.tenant.id))).map((a) => [a.id, a.name]),
+    );
+    return send(
+      req,
+      reply,
+      'Activity',
+      html`<div class="page-head"><div><h1>Activity</h1><p>The latest 100 events in ${req.tenant.name}.</p></div></div>
+      <div class="card">${rows.length === 0
+        ? html`<div class="empty">No activity yet.</div>`
+        : rows.map((r) => {
+            const d = describeEvent(r.event);
+            const target = r.targetType === 'application' && r.targetId ? appNames.get(r.targetId) : null;
+            return html`<div class="ev"><span class="dot ${d.tone}">${icon(d.icon, 16)}</span>
+              <div><div class="what">${d.label}${target ? html` · <strong>${target}</strong>` : ''}</div>
+                <div class="who">${r.actor ?? 'Unknown user'}${r.ip ? ` · ${r.ip}` : ''}</div></div>
+              <time datetime="${r.createdAt.toISOString()}" title="${r.createdAt.toISOString()}">${relTime(r.createdAt)}</time></div>`;
+          })}</div>`,
+      200,
+      'activity',
+    );
+  });
 
   // ── Users list + invite form ────────────────────────────────────
   type InviteForm = { email?: string; givenName?: string; familyName?: string; federationId?: string; admin?: string };
@@ -60,8 +156,9 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
         familyName: users.familyName,
         status: users.status,
         lastLoginAt: users.lastLoginAt,
-        isAdmin: sql<boolean>`exists(select 1 from ${tenantAdmins} where ${tenantAdmins.userId} = ${users.id})`,
-        hasMfa: sql<boolean>`exists(select 1 from ${mfaFactors} where ${mfaFactors.userId} = ${users.id} and ${mfaFactors.verifiedAt} is not null)`,
+        // Correlated subqueries: qualify the outer column explicitly (Drizzle omits table names in single-table queries).
+        isAdmin: sql<boolean>`exists(select 1 from tenant_admins ta where ta.user_id = "users"."id")`,
+        hasMfa: sql<boolean>`exists(select 1 from mfa_factors f where f.user_id = "users"."id" and f.verified_at is not null)`,
         lockedUntil: userCredentials.lockedUntil,
         federationId: users.federationId,
       })
@@ -76,7 +173,8 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
       req,
       reply,
       'Users',
-      html`${o.notice ? html`<div class="ok" role="status">${o.notice}</div>` : ''}
+      html`<div class="page-head"><div><h1>Users</h1><p>People who can sign in to ${req.tenant.name}.</p></div></div>
+      ${o.notice ? html`<div class="ok" role="status">${o.notice}</div>` : ''}
       <section class="card">
         <div class="row"><h2>Invite a user</h2></div>
         ${o.error ? html`<div class="err" role="alert">${o.error}</div>` : ''}
@@ -189,15 +287,19 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
       req,
       reply,
       u.email,
-      html`${notice ? html`<div class="ok" role="status">${notice}</div>` : ''}
+      html`<a class="back" href="${base}/admin/users">${icon('arrowLeft', 16)} Back to users</a>
+      <div class="app-head">${monogram((u.givenName?.[0] ?? u.email[0] ?? '?').toUpperCase(), '#e8590c', 'lg')}<div>
+        <h1>${[u.givenName, u.familyName].filter(Boolean).join(' ') || u.email}</h1>
+        <div class="meta">${u.email} <span class="badge ${u.status}">${u.status}</span></div></div></div>
+      ${notice ? html`<div class="ok" role="status">${notice}</div>` : ''}
       ${error ? html`<div class="err" role="alert">${error}</div>` : ''}
       <section class="card">
         <div class="row"><h2>${[u.givenName, u.familyName].filter(Boolean).join(' ') || u.email}</h2>
           <a href="${base}/admin/users">All users</a></div>
         <dl>
           <dt>Email</dt><dd>${u.email}</dd>
-          <dt>User ID</dt><dd><code style="word-break:break-all">${u.id}</code><div class="hint">Permanent. Sent to apps as the OIDC <code>sub</code>.</div></dd>
-          <dt>Federation ID</dt><dd><code style="word-break:break-all">${effectiveFederationId(u)}</code>
+          <dt>User ID</dt><dd>${copyable(u.id)}<div class="hint">Permanent. Sent to apps as the OIDC <code>sub</code>.</div></dd>
+          <dt>Federation ID</dt><dd>${copyable(effectiveFederationId(u))}
             <div class="hint">${u.federationId ? 'Custom value.' : 'Not set, so the user ID is used.'} Sent to apps as <code>federation_id</code>. Use it for Salesforce's Federation ID.</div></dd>
           <dt>Role</dt><dd>${adminRow ? `Admin (${adminRow.role})` : 'User'}</dd>
           <dt>Status</dt><dd><span class="badge ${locked ? 'locked' : u.status}">${locked ? 'locked' : u.status}</span></dd>
@@ -320,7 +422,7 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
     const [{ withMfa, total } = { withMfa: 0, total: 0 }] = await db
       .select({
         total: sql<number>`count(*)::int`,
-        withMfa: sql<number>`count(*) filter (where exists(select 1 from ${mfaFactors} where ${mfaFactors.userId} = ${users.id} and ${mfaFactors.verifiedAt} is not null))::int`,
+        withMfa: sql<number>`count(*) filter (where exists(select 1 from mfa_factors f where f.user_id = "users"."id" and f.verified_at is not null))::int`,
       })
       .from(users)
       .where(and(eq(users.tenantId, req.tenant.id), eq(users.status, 'active')));
@@ -331,12 +433,13 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
     return send(
       req,
       reply,
-      'Settings',
-      html`${notice ? html`<div class="ok" role="status">${notice}</div>` : ''}
-      <section class="card" style="max-width:640px">
+      'Security',
+      html`<div class="page-head"><div><h1>Security</h1><p>Sign-in policies for everyone in ${req.tenant.name}.</p></div></div>
+      ${notice ? html`<div class="ok" role="status">${notice}</div>` : ''}
+      <section class="card" style="max-width:720px">
         <h2 style="margin-top:0;font-size:17px">Two-step verification</h2>
         <p class="muted">${withMfa} of ${total} active users have it on.</p>
-        <form method="post" action="${area.base(req.tenant)}/admin/settings">
+        <form method="post" action="${area.base(req.tenant)}/admin/security">
           <input type="hidden" name="_csrf" value="${reply.generateCsrf()}">
           ${radio('off', 'Off', "Users can't turn it on. Not recommended.")}
           ${radio('optional', 'Optional', 'Users can turn it on from their Security page.')}
@@ -344,16 +447,19 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
           <label style="display:flex;gap:10px;align-items:flex-start;font-weight:500;margin:20px 0 0">
             <input type="checkbox" name="requireForAdmins" value="1" style="width:auto;margin-top:4px" ${p.requireForAdmins ? 'checked' : ''}>
             <span>Always require it for org admins<div class="hint">Recommended. Admins can change who has access to every app.</div></span></label>
-          <button type="submit" style="width:auto;padding:10px 18px">Save</button>
+          <div class="actions"><button type="submit">Save policy</button></div>
         </form>
       </section>`,
+      200,
+      'security',
     );
   }
 
-  app.get('/admin/settings', { preHandler: orgAdmin }, (req, reply) => settingsPage(req, reply));
+  app.get('/admin/security', { preHandler: orgAdmin }, (req, reply) => settingsPage(req, reply));
+  app.get('/admin/settings', { preHandler: orgAdmin }, async (req, reply) => reply.redirect(`${area.base(req.tenant)}/admin/security`));
 
-  app.post<{ Body: { mode?: string; requireForAdmins?: string } }>(
-    '/admin/settings',
+  for (const path of ['/admin/security', '/admin/settings']) app.post<{ Body: { mode?: string; requireForAdmins?: string } }>(
+    path,
     { preHandler: orgAdmin, preValidation: app.csrfProtection },
     async (req, reply) => {
       const mode = (['off', 'optional', 'required'] as const).find((m) => m === req.body?.mode) ?? 'optional';
@@ -366,6 +472,49 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
       return settingsPage(req, reply, html`Saved.`);
     },
   );
+}
+
+const EVENTS: Record<string, { label: string; icon: IconName; tone?: 'good' | 'bad' }> = {
+  'user.login.success': { label: 'Signed in', icon: 'logIn', tone: 'good' },
+  'user.login.failure': { label: 'Failed sign-in', icon: 'alert', tone: 'bad' },
+  'user.login.locked': { label: 'Account locked after failed sign-ins', icon: 'lock', tone: 'bad' },
+  'user.logout': { label: 'Signed out', icon: 'logout' },
+  'user.invited': { label: 'User invited', icon: 'mail' },
+  'user.invite.accepted': { label: 'Invite accepted', icon: 'check', tone: 'good' },
+  'user.suspended': { label: 'User suspended', icon: 'x', tone: 'bad' },
+  'user.activated': { label: 'User reactivated', icon: 'check', tone: 'good' },
+  'user.unlocked': { label: 'Account unlocked', icon: 'lock' },
+  'user.role.changed': { label: 'Admin role changed', icon: 'users' },
+  'user.updated': { label: 'User profile updated', icon: 'users' },
+  'mfa.enrolled': { label: 'Two-step verification turned on', icon: 'shield', tone: 'good' },
+  'mfa.removed': { label: 'Two-step verification turned off', icon: 'shield', tone: 'bad' },
+  'mfa.reset_by_admin': { label: 'Two-step verification reset by admin', icon: 'shield' },
+  'mfa.challenge.success': { label: 'Two-step code accepted', icon: 'shield', tone: 'good' },
+  'mfa.challenge.failure': { label: 'Wrong two-step code', icon: 'alert', tone: 'bad' },
+  'mfa.recovery_code.used': { label: 'Recovery code used', icon: 'key' },
+  'mfa.recovery_codes.regenerated': { label: 'Recovery codes regenerated', icon: 'key' },
+  'org.settings.changed': { label: 'Security policy changed', icon: 'settings' },
+  'org.created': { label: 'Organization created', icon: 'building', tone: 'good' },
+  'org.suspended': { label: 'Organization suspended', icon: 'building', tone: 'bad' },
+  'org.activated': { label: 'Organization reactivated', icon: 'building', tone: 'good' },
+  'app.created': { label: 'Application created', icon: 'apps', tone: 'good' },
+  'app.updated': { label: 'Application updated', icon: 'apps' },
+  'app.deleted': { label: 'Application deleted', icon: 'apps', tone: 'bad' },
+  'app.secret.rotated': { label: 'Client secret rotated', icon: 'key' },
+  'app.assigned': { label: 'User assigned to app', icon: 'users' },
+  'app.unassigned': { label: 'User removed from app', icon: 'users' },
+  'app.sso': { label: 'Signed in to app', icon: 'logIn', tone: 'good' },
+  'app.access.denied': { label: 'App access denied (not assigned)', icon: 'alert', tone: 'bad' },
+};
+const describeEvent = (e: string) => EVENTS[e] ?? { label: e, icon: 'activity' as IconName };
+
+function relTime(d: Date): string {
+  const s = Math.round((Date.now() - d.getTime()) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)} d ago`;
+  return d.toISOString().slice(0, 10);
 }
 
 function inviteNotice(email: string, r: { manualLink: string | null; emailError: string | null }): Raw {

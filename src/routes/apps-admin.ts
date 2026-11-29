@@ -3,28 +3,26 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit, type AuditEvent } from '../audit.js';
 import { tenantIssuer, type Config } from '../config.js';
+import { CONNECTORS, connectorById, type AuthMethod, type Connector } from '../connectors.js';
 import type { Kek } from '../crypto/kek.js';
 import type { Db } from '../db/client.js';
 import { appAssignments, applications, oidcClients, users } from '../db/schema.js';
 import { OIDC_ROUTES } from '../oidc/provider.js';
-import { consolePage, html, type Raw } from '../views/html.js';
+import { copyable, html, monogram, shell, type Raw } from '../views/html.js';
+import { icon } from '../views/icons.js';
+import { orgAdminNav } from '../views/nav.js';
 import { guard, type AuthArea } from './auth-pages.js';
-
-type AuthMethod = 'client_secret_basic' | 'client_secret_post' | 'none';
-const AUTH_METHODS: { value: AuthMethod; label: string }[] = [
-  { value: 'client_secret_basic', label: 'Client secret in Authorization header (client_secret_basic)' },
-  { value: 'client_secret_post', label: 'Client secret in request body (client_secret_post)' },
-  { value: 'none', label: 'None: public client with PKCE (SPA / mobile)' },
-];
-
-type AppForm = { name?: string; redirectUris?: string; postLogoutRedirectUris?: string; initiateLoginUri?: string; authMethod?: string };
 
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 const newClientId = () => randomBytes(18).toString('base64url');
 const newSecret = () => randomBytes(32).toString('base64url');
+const TABS = ['quickstart', 'settings', 'credentials', 'users'] as const;
+type Tab = (typeof TABS)[number];
 
-/** Exact-match redirect URIs: absolute, no wildcards or fragments, https except for localhost. */
-function parseUris(text: string | undefined, field: string, required: boolean): { uris: string[]; error?: string } {
+type Form = Record<string, string | undefined> & { name?: string; redirectUris?: string; postLogoutRedirectUris?: string; initiateLoginUri?: string; authMethod?: string };
+
+/** Exact-match URIs: absolute, no wildcards/fragments, https except localhost; native apps may use private schemes. */
+function parseUris(text: string | undefined, field: string, required: boolean, native = false): { uris: string[]; error?: string } {
   const lines = String(text ?? '')
     .split(/[\n,]+/)
     .map((l) => l.trim())
@@ -39,14 +37,16 @@ function parseUris(text: string | undefined, field: string, required: boolean): 
       return { uris: [], error: `"${l}" isn't a valid URL.` };
     }
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+    const privateScheme = native && !['http:', 'https:'].includes(u.protocol) && u.protocol.slice(0, -1).includes('.');
     if (l.includes('*')) return { uris: [], error: `Wildcards aren't allowed: "${l}".` };
     if (u.hash) return { uris: [], error: `URLs can't contain a #fragment: "${l}".` };
-    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) return { uris: [], error: `Use https:// (http:// is only allowed for localhost): "${l}".` };
+    if (!privateScheme && u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) {
+      return { uris: [], error: native ? `Use https://, http://127.0.0.1, or a private scheme like com.example.app:/callback: "${l}".` : `Use https:// (http:// is only allowed for localhost): "${l}".` };
+    }
   }
   return { uris: [...new Set(lines)] };
 }
 
-/** Org admin: Applications (OIDC for now), credentials, endpoints and user assignments. */
 export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek; cfg: Config }, area: AuthArea) {
   const { db, kek, cfg } = deps;
   const orgAdmin = guard(area, (a) => a.isOrgAdmin);
@@ -54,18 +54,25 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
 
   const send = (req: FastifyRequest, reply: FastifyReply, title: string, body: Raw, status = 200) => {
     const base = area.base(req.tenant);
+    const u = req.auth!.user;
     return reply
       .code(status)
       .type('text/html')
       .header('cache-control', 'no-store')
       .send(
-        consolePage({
-          title: `${req.tenant.name} · ${title}`,
-          subtitle: `Org admin · ${req.auth!.user.email}`,
+        shell({
+          title,
+          org: { name: req.tenant.name, tag: req.tenant.slug },
+          user: { email: u.email, name: [u.givenName, u.familyName].filter(Boolean).join(' ') || null },
           csrf: reply.generateCsrf(),
           logoutAction: `${base}/logout`,
-          nav: html`<a href="${base}/admin/users">Users</a><a href="${base}/admin/apps">Applications</a>
-            <a href="${base}/admin/settings">Settings</a><a href="${base}/dashboard">My apps</a><a href="${base}/security">Security</a>`,
+          homeHref: `${base}/admin`,
+          nav: orgAdminNav(base),
+          active: 'apps',
+          menuLinks: [
+            { href: `${base}/dashboard`, label: 'My apps', icon: 'logIn' },
+            { href: `${base}/security`, label: 'Account security', icon: 'key' },
+          ],
           body,
         }),
       );
@@ -74,6 +81,8 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
   const log = (req: FastifyRequest, event: AuditEvent, appId: string, metadata?: Record<string, unknown>) =>
     audit(db, req, { event, tenantId: req.tenant.id, actorUserId: req.auth!.user.id, targetType: 'application', targetId: appId, metadata });
 
+  const typeLabel = (c: Connector) => (c.kind === 'integration' ? `${c.name} · ${c.protocol.toUpperCase()}` : c.name);
+
   // ── List ─────────────────────────────────────────────────────────
   app.get('/admin/apps', { preHandler: orgAdmin }, async (req, reply) => {
     const base = area.base(req.tenant);
@@ -81,112 +90,190 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
       .select({
         id: applications.id,
         name: applications.name,
-        protocol: applications.protocol,
+        connector: applications.connector,
         status: applications.status,
-        assigned: sql<number>`(select count(*)::int from ${appAssignments} where ${appAssignments.appId} = ${applications.id})`,
+        clientId: oidcClients.clientId,
+        assigned: sql<number>`(select count(*)::int from app_assignments x where x.app_id = "applications"."id")`,
       })
       .from(applications)
+      .leftJoin(oidcClients, eq(oidcClients.appId, applications.id))
       .where(eq(applications.tenantId, req.tenant.id))
       .orderBy(asc(applications.name));
+
     return send(
       req,
       reply,
       'Applications',
-      html`<section class="card">
-        <div class="row"><h2>${rows.length} application${rows.length === 1 ? '' : 's'}</h2>
-          <a class="btn" href="${base}/admin/apps/new">Add application</a></div>
-        ${rows.length === 0
-          ? html`<p class="muted">No applications yet. Add one to let your users sign in to it with ${req.tenant.name}.</p>`
-          : html`<div class="table-wrap"><table>
-              <thead><tr><th>Name</th><th>Protocol</th><th>Assigned users</th><th>Status</th></tr></thead>
-              <tbody>${rows.map(
-                (r) => html`<tr><td><a href="${base}/admin/apps/${r.id}">${r.name}</a></td>
-                  <td>${r.protocol.toUpperCase()}</td><td>${r.assigned}</td>
-                  <td><span class="badge ${r.status === 'active' ? 'active' : 'suspended'}">${r.status}</span></td></tr>`,
-              )}</tbody></table></div>`}
-      </section>`,
+      html`<div class="page-head"><div><h1>Applications</h1><p>Apps your users sign in to with ${req.tenant.name}.</p></div>
+        <a class="btn" href="${base}/admin/apps/new">${icon('plus', 16)} Create application</a></div>
+      ${rows.length === 0
+        ? html`<div class="card empty">${monogram('+', 'var(--accent)', 'lg')}<h2>No applications yet</h2>
+            <p>Start from a prebuilt integration like Salesforce, or connect your own app.</p>
+            <a class="btn" href="${base}/admin/apps/new">Browse the catalog</a></div>`
+        : html`<div class="card" style="padding:8px 16px"><div class="table-wrap"><table>
+            <thead><tr><th>Name</th><th>Type</th><th>Client ID</th><th>Users</th><th>Status</th></tr></thead>
+            <tbody>${rows.map((r) => {
+              const c = connectorById(r.connector);
+              return html`<tr>
+                <td><a class="cell-app" href="${base}/admin/apps/${r.id}">${monogram(c.mono, c.color)}<strong>${r.name}</strong></a></td>
+                <td class="muted">${typeLabel(c)}</td>
+                <td>${r.clientId ? html`<span class="chip">${r.clientId}</span>` : '—'}</td>
+                <td>${r.assigned}</td>
+                <td><span class="badge ${r.status === 'active' ? 'active' : 'disabled'}">${r.status}</span></td></tr>`;
+            })}</tbody></table></div></div>`}`,
     );
   });
 
-  // ── Create / edit form ───────────────────────────────────────────
-  const formFields = (v: AppForm, csrf: string) => html`
-    <input type="hidden" name="_csrf" value="${csrf}">
-    <label for="name">Name</label>
-    <input id="name" name="name" required maxlength="100" value="${v.name ?? ''}" placeholder="Salesforce">
-    <label for="redirectUris">Redirect URIs</label>
-    <textarea id="redirectUris" name="redirectUris" rows="3" required style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:13px ui-monospace,Menlo,monospace"
-      placeholder="https://yourdomain.my.salesforce.com/services/authcallback/Gatekeep">${v.redirectUris ?? ''}</textarea>
-    <div class="hint">One per line. Must match exactly what the app sends.</div>
-    <label for="postLogoutRedirectUris">Sign-out redirect URIs (optional)</label>
-    <textarea id="postLogoutRedirectUris" name="postLogoutRedirectUris" rows="2" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:13px ui-monospace,Menlo,monospace">${v.postLogoutRedirectUris ?? ''}</textarea>
-    <label for="initiateLoginUri">Login URL for the dashboard tile (optional)</label>
-    <input id="initiateLoginUri" name="initiateLoginUri" maxlength="2000" value="${v.initiateLoginUri ?? ''}" placeholder="https://yourdomain.my.salesforce.com/services/auth/sso/Gatekeep">
-    <div class="hint">Where a user lands when they click this app on their dashboard. The app then starts sign-in with us.</div>
-    <label for="authMethod">Client authentication</label>
-    <select id="authMethod" name="authMethod" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit">
-      ${AUTH_METHODS.map((m) => html`<option value="${m.value}" ${(v.authMethod ?? 'client_secret_basic') === m.value ? 'selected' : ''}>${m.label}</option>`)}
-    </select>`;
-
-  function parseForm(body: AppForm | undefined) {
-    const v: AppForm = {
-      name: String(body?.name ?? '').trim().slice(0, 100),
-      redirectUris: String(body?.redirectUris ?? ''),
-      postLogoutRedirectUris: String(body?.postLogoutRedirectUris ?? ''),
-      initiateLoginUri: String(body?.initiateLoginUri ?? '').trim(),
-      authMethod: AUTH_METHODS.some((m) => m.value === body?.authMethod) ? body!.authMethod : 'client_secret_basic',
+  // ── Catalog ──────────────────────────────────────────────────────
+  app.get('/admin/apps/new', { preHandler: orgAdmin }, async (req, reply) => {
+    const base = area.base(req.tenant);
+    const card = (c: Connector) => {
+      const inner = html`${monogram(c.mono, c.color)}<div style="min-width:0"><div class="t-name">${c.name}</div>
+        <div class="t-sub">${c.tagline}</div></div>
+        <span class="soon badge ${c.available ? 'accent' : 'soon'}">${c.available ? c.protocol.toUpperCase() : 'Coming soon'}</span>`;
+      return c.available
+        ? html`<a class="tile" data-card data-name="${`${c.name} ${c.tagline}`.toLowerCase()}" href="${base}/admin/apps/new/${c.id}" style="padding-right:76px">${inner}</a>`
+        : html`<div class="tile disabled" data-card data-name="${`${c.name} ${c.tagline}`.toLowerCase()}" aria-disabled="true" style="padding-right:110px">${inner}</div>`;
     };
-    if (!v.name) return { v, error: 'Enter a name.' };
-    const r = parseUris(v.redirectUris, 'redirect URI', true);
+    const typeCard = (c: Connector) => {
+      const inner = html`<span class="mono-tile lg neutral">${icon(c.icon ?? 'apps', 26)}</span>
+        <div class="t-name">${c.name}</div><div class="t-sub">${c.tagline}</div>
+        ${c.examples ? html`<div class="t-ex">e.g. ${c.examples}</div>` : ''}
+        ${c.available ? '' : html`<span class="badge soon">Coming soon</span>`}`;
+      return c.available
+        ? html`<a class="tile type-card" href="${base}/admin/apps/new/${c.id}">${inner}</a>`
+        : html`<div class="tile type-card disabled" aria-disabled="true">${inner}</div>`;
+    };
+    return send(
+      req,
+      reply,
+      'Create application',
+      html`<a class="back" href="${base}/admin/apps">${icon('arrowLeft', 16)} Back to applications</a>
+      <div class="page-head"><div><h1>Create application</h1><p>Pick a prebuilt integration, or describe your own app.</p></div></div>
+      <div class="search" style="max-width:520px;margin-bottom:8px">${icon('search', 18)}
+        <input type="search" placeholder="Search integrations" data-filter="[data-card]" aria-label="Search integrations"></div>
+      <div class="section-title">Prebuilt integrations</div>
+      <div class="grid grid-3">${CONNECTORS.filter((c) => c.kind === 'integration').map(card)}</div>
+      <div class="section-title">Build your own</div>
+      <div class="grid grid-4">${CONNECTORS.filter((c) => c.kind === 'custom').map(typeCard)}</div>`,
+    );
+  });
+
+  // ── Create form per connector ────────────────────────────────────
+  function createForm(req: FastifyRequest, reply: FastifyReply, c: Connector, v: Form = {}, error?: string) {
+    const base = area.base(req.tenant);
+    return send(
+      req,
+      reply,
+      `New ${c.name}`,
+      html`<a class="back" href="${base}/admin/apps/new">${icon('arrowLeft', 16)} Back to catalog</a>
+      <div class="app-head">${monogram(c.mono, c.color, 'lg')}<div><h1>${c.kind === 'integration' ? `Connect ${c.name}` : `New ${c.name.toLowerCase()}`}</h1>
+        <div class="meta">${c.tagline}</div></div></div>
+      <div class="card" style="max-width:760px">
+        ${error ? html`<div class="err" role="alert">${error}</div>` : ''}
+        <form method="post" action="${base}/admin/apps/new/${c.id}">
+          <input type="hidden" name="_csrf" value="${reply.generateCsrf()}">
+          <label for="name">Application name</label>
+          <input id="name" name="name" required maxlength="100" value="${v.name ?? c.name}">
+          <div class="hint">Users see this name on their dashboard.</div>
+          ${connectorInputs(c, v)}
+          <div class="actions"><button type="submit">Create application</button>
+            <a class="btn secondary" href="${base}/admin/apps/new">Cancel</a></div>
+        </form>
+      </div>`,
+      error ? 400 : 200,
+    );
+  }
+
+  const connectorInputs = (c: Connector, v: Form, opts: { showAuthMethod?: boolean } = {}) =>
+    c.fields
+      ? html`${c.fields.map(
+          (f) => html`<label for="${f.name}">${f.label}</label>
+            <input id="${f.name}" name="${f.name}" required value="${v[f.name] ?? f.default ?? ''}" placeholder="${f.placeholder ?? ''}">
+            ${f.hint ? html`<div class="hint">${f.hint}</div>` : ''}`,
+        )}`
+      : html`<label for="redirectUris">Allowed callback URLs</label>
+        <textarea id="redirectUris" name="redirectUris" rows="3" required placeholder="${c.applicationType === 'native' ? 'com.example.app:/callback' : 'https://app.example.com/callback'}">${v.redirectUris ?? ''}</textarea>
+        <div class="hint">One per line. Must exactly match the redirect_uri your app sends.</div>
+        <label for="postLogoutRedirectUris">Allowed sign-out URLs <span class="subtle">(optional)</span></label>
+        <textarea id="postLogoutRedirectUris" name="postLogoutRedirectUris" rows="2">${v.postLogoutRedirectUris ?? ''}</textarea>
+        <label for="initiateLoginUri">Application login URL <span class="subtle">(optional)</span></label>
+        <input id="initiateLoginUri" name="initiateLoginUri" maxlength="2000" value="${v.initiateLoginUri ?? ''}" placeholder="https://app.example.com/login">
+        <div class="hint">Where the dashboard tile sends users; your app then starts sign-in with Gatekeep.</div>
+        ${c.authMethod !== 'none' && opts.showAuthMethod !== false
+          ? html`<label for="authMethod">Token endpoint authentication</label>
+            <select id="authMethod" name="authMethod">
+              ${(['client_secret_basic', 'client_secret_post'] as const).map(
+                (m) => html`<option value="${m}" ${(v.authMethod ?? c.authMethod) === m ? 'selected' : ''}>${m === 'client_secret_basic' ? 'Basic (secret in Authorization header)' : 'Post (secret in request body)'}</option>`,
+              )}</select>`
+          : ''}`;
+
+  /** Validates connector/custom inputs into stored values. */
+  function parse(c: Connector, body: Form | undefined) {
+    const v: Form = { ...(body ?? {}) };
+    for (const k of Object.keys(v)) v[k] = String(v[k] ?? '');
+    v.name = String(v.name ?? '').trim().slice(0, 100);
+    if (!v.name) return { v, error: 'Enter an application name.' };
+    if (c.fields && c.derive) {
+      const config: Record<string, string> = {};
+      for (const f of c.fields) {
+        const r = f.parse(String(v[f.name] ?? f.default ?? ''));
+        if ('error' in r) return { v, error: r.error };
+        config[f.name] = r.value;
+      }
+      const d = c.derive(config);
+      return { v, data: { name: v.name, config, redirectUris: d.redirectUris, postLogoutRedirectUris: [] as string[], initiateLoginUri: d.initiateLoginUri, authMethod: c.authMethod } };
+    }
+    const native = c.applicationType === 'native';
+    const r = parseUris(v.redirectUris, 'callback URL', true, native);
     if (r.error) return { v, error: r.error };
-    const p = parseUris(v.postLogoutRedirectUris, 'sign-out redirect URI', false);
+    const p = parseUris(v.postLogoutRedirectUris, 'sign-out URL', false, native);
     if (p.error) return { v, error: p.error };
     const i = parseUris(v.initiateLoginUri, 'login URL', false);
     if (i.error) return { v, error: i.error };
-    return { v, data: { name: v.name, redirectUris: r.uris, postLogoutRedirectUris: p.uris, initiateLoginUri: i.uris[0] ?? null, authMethod: v.authMethod as AuthMethod } };
+    const authMethod: AuthMethod = c.authMethod === 'none' ? 'none' : v.authMethod === 'client_secret_post' ? 'client_secret_post' : 'client_secret_basic';
+    return { v, data: { name: v.name, config: {}, redirectUris: r.uris, postLogoutRedirectUris: p.uris, initiateLoginUri: i.uris[0] ?? null, authMethod } };
   }
 
-  const newPage = (req: FastifyRequest, reply: FastifyReply, v: AppForm = {}, error?: string) =>
-    send(
-      req,
-      reply,
-      'Add application',
-      html`<section class="card" style="max-width:720px">
-        <h2 style="margin-top:0;font-size:17px">OpenID Connect application</h2>
-        <p class="hint">SAML applications are coming next.</p>
-        ${error ? html`<div class="err" role="alert">${error}</div>` : ''}
-        <form method="post" action="${area.base(req.tenant)}/admin/apps">
-          ${formFields(v, reply.generateCsrf())}
-          <button type="submit" style="width:auto;padding:10px 18px">Create application</button>
-        </form></section>`,
-      error ? 400 : 200,
-    );
-
-  app.get('/admin/apps/new', { preHandler: orgAdmin }, (req, reply) => newPage(req, reply));
-
-  app.post<{ Body: AppForm }>('/admin/apps', { preHandler: orgAdmin, preValidation: app.csrfProtection }, async (req, reply) => {
-    const f = parseForm(req.body);
-    if (!f.data) return newPage(req, reply, f.v, f.error);
-    const d = f.data;
-    const secret = d.authMethod === 'none' ? null : newSecret();
-    const appRow = await db.transaction(async (tx) => {
-      const [a] = await tx.insert(applications).values({ tenantId: req.tenant.id, name: d.name, protocol: 'oidc' }).returning();
-      await tx.insert(oidcClients).values({
-        appId: a!.id,
-        tenantId: req.tenant.id,
-        clientId: newClientId(),
-        clientSecretEnc: secret ? enc(a!.id, secret) : null,
-        redirectUris: d.redirectUris,
-        postLogoutRedirectUris: d.postLogoutRedirectUris,
-        initiateLoginUri: d.initiateLoginUri,
-        tokenEndpointAuthMethod: d.authMethod,
-      });
-      return a!;
-    });
-    await log(req, 'app.created', appRow.id, { protocol: 'oidc', name: d.name });
-    return detailPage(req, reply, appRow.id, { secret, notice: html`Application created.` });
+  app.get<{ Params: { connector: string } }>('/admin/apps/new/:connector', { preHandler: orgAdmin }, async (req, reply) => {
+    const c = CONNECTORS.find((x) => x.id === req.params.connector && x.available);
+    if (!c) return reply.redirect(`${area.base(req.tenant)}/admin/apps/new`);
+    return createForm(req, reply, c);
   });
 
-  // ── Detail ───────────────────────────────────────────────────────
+  app.post<{ Params: { connector: string }; Body: Form }>(
+    '/admin/apps/new/:connector',
+    { preHandler: orgAdmin, preValidation: app.csrfProtection },
+    async (req, reply) => {
+      const c = CONNECTORS.find((x) => x.id === req.params.connector && x.available);
+      if (!c) return reply.code(404).send();
+      const f = parse(c, req.body);
+      if (!f.data) return createForm(req, reply, c, f.v, f.error);
+      const d = f.data;
+      const secret = d.authMethod === 'none' ? null : newSecret();
+      const appRow = await db.transaction(async (tx) => {
+        const [a] = await tx
+          .insert(applications)
+          .values({ tenantId: req.tenant.id, name: d.name, protocol: 'oidc', connector: c.id, connectorConfig: d.config })
+          .returning();
+        await tx.insert(oidcClients).values({
+          appId: a!.id,
+          tenantId: req.tenant.id,
+          clientId: newClientId(),
+          clientSecretEnc: secret ? enc(a!.id, secret) : null,
+          redirectUris: d.redirectUris,
+          postLogoutRedirectUris: d.postLogoutRedirectUris,
+          initiateLoginUri: d.initiateLoginUri,
+          tokenEndpointAuthMethod: d.authMethod,
+        });
+        return a!;
+      });
+      await log(req, 'app.created', appRow.id, { connector: c.id, name: d.name });
+      return detail(req, reply, appRow.id, 'quickstart', { secret, notice: html`${icon('check', 16)} <strong>${d.name}</strong> created. Follow the quickstart below.` });
+    },
+  );
+
+  // ── Detail (tabs) ────────────────────────────────────────────────
   async function load(req: FastifyRequest, id: string) {
     if (!isUuid(id)) return null;
     const [row] = await db
@@ -195,119 +282,172 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
       .leftJoin(oidcClients, eq(oidcClients.appId, applications.id))
       .where(and(eq(applications.id, id), eq(applications.tenantId, req.tenant.id)))
       .limit(1);
-    return row ?? null;
+    return row?.c ? { a: row.a, c: row.c } : null;
   }
 
-  async function detailPage(req: FastifyRequest, reply: FastifyReply, id: string, o: { secret?: string | null; notice?: Raw; error?: string; form?: AppForm } = {}) {
+  async function detail(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    id: string,
+    tab: Tab,
+    o: { secret?: string | null; notice?: Raw; error?: string; form?: Form } = {},
+  ) {
     const row = await load(req, id);
-    if (!row?.c) return send(req, reply, 'Not found', html`<div class="card">Application not found.</div>`, 404);
+    if (!row) return send(req, reply, 'Not found', html`<div class="card empty"><h2>Application not found</h2></div>`, 404);
     const { a, c } = row;
+    const conn = connectorById(a.connector);
     const base = area.base(req.tenant);
+    const appBase = `${base}/admin/apps/${a.id}`;
     const csrf = reply.generateCsrf();
     const issuer = tenantIssuer(cfg, req.tenant.slug);
-    const assigned = await db
-      .select({ id: appAssignments.id, userId: users.id, email: users.email, status: users.status })
-      .from(appAssignments)
-      .innerJoin(users, eq(users.id, appAssignments.userId))
-      .where(eq(appAssignments.appId, a.id))
-      .orderBy(asc(users.email));
-    const assignedIds = new Set(assigned.map((x) => x.userId));
-    const candidates = (
-      await db.select({ id: users.id, email: users.email }).from(users).where(eq(users.tenantId, req.tenant.id)).orderBy(asc(users.email))
-    ).filter((u) => !assignedIds.has(u.id));
-    const endpoints: [string, string][] = [
-      ['Issuer', issuer],
-      ['Discovery', `${issuer}/.well-known/openid-configuration`],
-      ['Authorization', `${issuer}${OIDC_ROUTES.authorization}`],
-      ['Token', `${issuer}${OIDC_ROUTES.token}`],
-      ['User info', `${issuer}${OIDC_ROUTES.userinfo}`],
-      ['JWKS', `${issuer}${OIDC_ROUTES.jwks}`],
-      ['Sign-out', `${issuer}${OIDC_ROUTES.end_session}`],
-    ];
-    const form: AppForm = o.form ?? {
-      name: a.name,
-      redirectUris: c.redirectUris.join('\n'),
-      postLogoutRedirectUris: c.postLogoutRedirectUris.join('\n'),
-      initiateLoginUri: c.initiateLoginUri ?? '',
-      authMethod: c.tokenEndpointAuthMethod,
+    const endpoints = {
+      discovery: `${issuer}/.well-known/openid-configuration`,
+      authorization: `${issuer}${OIDC_ROUTES.authorization}`,
+      token: `${issuer}${OIDC_ROUTES.token}`,
+      userinfo: `${issuer}${OIDC_ROUTES.userinfo}`,
+      jwks: `${issuer}${OIDC_ROUTES.jwks}`,
+      endSession: `${issuer}${OIDC_ROUTES.end_session}`,
     };
-    const post = (path: string, label: string, cls = 'secondary', extra: Raw = html``) =>
-      html`<form method="post" action="${base}/admin/apps/${a.id}/${path}" class="inline">
-        <input type="hidden" name="_csrf" value="${csrf}">${extra}<button class="btn ${cls}" type="submit">${label}</button></form>`;
+    const publicClient = c.tokenEndpointAuthMethod === 'none';
+    const post = (path: string, label: Raw | string, cls = 'secondary', extra: Raw = html``, confirm?: string) =>
+      html`<form method="post" action="${appBase}/${path}" class="inline" ${confirm ? html`data-confirm="${confirm}"` : ''}>
+        <input type="hidden" name="_csrf" value="${csrf}">${extra}<button class="${cls}" type="submit">${label}</button></form>`;
 
+    let body: Raw;
+    if (tab === 'quickstart') {
+      body = conn.quickstart
+        ? html`<div class="card">${conn.quickstart({
+            appName: a.name,
+            clientId: c.clientId,
+            publicClient,
+            issuer,
+            endpoints,
+            redirectUris: c.redirectUris,
+            initiateLoginUri: c.initiateLoginUri,
+            cfg: a.connectorConfig,
+            links: { credentials: `${appBase}?tab=credentials`, users: `${appBase}?tab=users`, settings: `${appBase}?tab=settings` },
+          })}</div>`
+        : html`<div class="card">No quickstart for this app type.</div>`;
+    } else if (tab === 'credentials') {
+      body = html`<div class="card">
+          <div class="card-head"><div><h2>Client credentials</h2><p class="muted" style="margin:0">Your app uses these to talk to Gatekeep.</p></div></div>
+          <dl>
+            <dt>Client ID</dt><dd>${copyable(c.clientId)}</dd>
+            <dt>Client secret</dt><dd>${publicClient ? html`<span class="muted">None: public client, PKCE required.</span>` : html`<span class="muted">••••••••••••••••  (hidden; shown once at creation or rotation)</span>`}</dd>
+            <dt>Authentication method</dt><dd><code>${c.tokenEndpointAuthMethod}</code></dd>
+          </dl>
+          ${publicClient ? '' : html`<div class="actions">${post('rotate-secret', html`${icon('key', 16)} Rotate secret`, 'secondary', html``, 'Rotate the client secret? The current secret stops working immediately.')}</div>`}
+        </div>
+        <div class="card"><div class="card-head"><div><h2>Endpoints</h2><p class="muted" style="margin:0">Most libraries only need the discovery URL.</p></div></div>
+          <dl>
+            <dt>Issuer</dt><dd>${copyable(issuer)}</dd>
+            <dt>Discovery</dt><dd>${copyable(endpoints.discovery)}</dd>
+            <dt>Authorization</dt><dd>${copyable(endpoints.authorization)}</dd>
+            <dt>Token</dt><dd>${copyable(endpoints.token)}</dd>
+            <dt>User info</dt><dd>${copyable(endpoints.userinfo)}</dd>
+            <dt>JWKS</dt><dd>${copyable(endpoints.jwks)}</dd>
+            <dt>Sign-out</dt><dd>${copyable(endpoints.endSession)}</dd>
+          </dl></div>`;
+    } else if (tab === 'users') {
+      const assigned = await db
+        .select({ id: appAssignments.id, userId: users.id, email: users.email, givenName: users.givenName, familyName: users.familyName, status: users.status })
+        .from(appAssignments)
+        .innerJoin(users, eq(users.id, appAssignments.userId))
+        .where(eq(appAssignments.appId, a.id))
+        .orderBy(asc(users.email));
+      const ids = new Set(assigned.map((x) => x.userId));
+      const candidates = (await db.select({ id: users.id, email: users.email }).from(users).where(eq(users.tenantId, req.tenant.id)).orderBy(asc(users.email))).filter((u) => !ids.has(u.id));
+      body = html`<div class="card">
+        <div class="card-head"><div><h2>Assigned users</h2><p class="muted" style="margin:0">Only these people can sign in to ${a.name}.</p></div></div>
+        ${candidates.length
+          ? html`<form method="post" action="${appBase}/assign" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+              <input type="hidden" name="_csrf" value="${csrf}">
+              <select name="userId" required style="flex:1;min-width:240px" aria-label="User to assign">${candidates.map((u) => html`<option value="${u.id}">${u.email}</option>`)}</select>
+              <button type="submit">${icon('plus', 16)} Assign</button></form>`
+          : html`<p class="hint">Everyone in the organization is assigned.</p>`}
+        ${assigned.length === 0
+          ? html`<div class="empty"><p>Nobody is assigned yet.</p></div>`
+          : html`<div class="table-wrap"><table><thead><tr><th>User</th><th>Status</th><th></th></tr></thead><tbody>
+              ${assigned.map(
+                (x) => html`<tr><td><a href="${base}/admin/users/${x.userId}">${x.email}</a>${x.givenName || x.familyName ? html`<div class="hint" style="margin:0">${[x.givenName, x.familyName].filter(Boolean).join(' ')}</div>` : ''}</td>
+                  <td><span class="badge ${x.status}">${x.status}</span></td>
+                  <td style="text-align:right">${post(`unassign/${x.id}`, 'Remove', 'secondary sm')}</td></tr>`,
+              )}</tbody></table></div>`}
+      </div>`;
+    } else {
+      const form: Form = o.form ?? {
+        name: a.name,
+        ...a.connectorConfig,
+        redirectUris: c.redirectUris.join('\n'),
+        postLogoutRedirectUris: c.postLogoutRedirectUris.join('\n'),
+        initiateLoginUri: c.initiateLoginUri ?? '',
+        authMethod: c.tokenEndpointAuthMethod,
+      };
+      body = html`<div class="card">
+          <h2>Settings</h2>
+          <form method="post" action="${appBase}" style="max-width:720px">
+            <input type="hidden" name="_csrf" value="${csrf}">
+            <label for="name">Application name</label><input id="name" name="name" required maxlength="100" value="${form.name ?? ''}">
+            ${connectorInputs(conn, form)}
+            ${conn.fields
+              ? html`<label class="label-txt">Derived from these settings</label>
+                <dl><dt>Callback URL</dt><dd>${copyable(c.redirectUris[0] ?? '')}</dd>
+                  <dt>Login URL (dashboard tile)</dt><dd>${c.initiateLoginUri ? copyable(c.initiateLoginUri) : '—'}</dd></dl>`
+              : ''}
+            <div class="actions"><button type="submit">Save changes</button></div>
+          </form></div>
+        <div class="card" style="border-color:color-mix(in srgb,var(--danger) 35%,var(--border))">
+          <h2>Danger zone</h2>
+          <div class="row" style="margin:12px 0 0"><div><strong>${a.status === 'active' ? 'Disable' : 'Enable'} application</strong>
+            <div class="hint" style="margin:0">${a.status === 'active' ? 'Blocks new sign-ins and hides the tile; settings are kept.' : 'Allow sign-ins again.'}</div></div>
+            ${post('status', a.status === 'active' ? 'Disable' : 'Enable', a.status === 'active' ? 'danger' : 'secondary', html`<input type="hidden" name="status" value="${a.status === 'active' ? 'disabled' : 'active'}">`)}</div>
+          <div class="row" style="margin:16px 0 0"><div><strong>Delete application</strong>
+            <div class="hint" style="margin:0">Removes its credentials and assignments permanently.</div></div>
+            ${post('delete', 'Delete', 'danger', html``, `Delete ${a.name}? Users will no longer be able to sign in to it.`)}</div>
+        </div>`;
+    }
+
+    const tabNames: Record<Tab, string> = { quickstart: 'Quickstart', settings: 'Settings', credentials: 'Credentials', users: 'Users' };
     return send(
       req,
       reply,
       a.name,
-      html`${o.notice ? html`<div class="ok" role="status">${o.notice}</div>` : ''}
+      html`<a class="back" href="${base}/admin/apps">${icon('arrowLeft', 16)} Back to applications</a>
+      <div class="app-head">${monogram(conn.mono, conn.color, 'lg')}<div><h1>${a.name}</h1>
+        <div class="meta">${typeLabel(conn)} <span>•</span> Client ID <span class="chip">${c.clientId}</span>
+          <button type="button" class="copy" data-copy="${c.clientId}" title="Copy client ID" aria-label="Copy client ID">${icon('copy', 16)}</button>
+          ${a.status === 'active' ? '' : html`<span class="badge disabled">Disabled</span>`}</div></div></div>
+      <nav class="tabs">${TABS.map((t) => html`<a href="${appBase}?tab=${t}" class="${t === tab ? 'active' : ''}">${tabNames[t]}</a>`)}</nav>
+      ${o.notice ? html`<div class="ok" role="status">${o.notice}</div>` : ''}
       ${o.secret
-        ? html`<div class="ok" role="status"><strong>Client secret:</strong> <code>${o.secret}</code><br>
-            Copy it now. For security it won't be shown again (you can rotate it later).</div>`
+        ? html`<div class="info" role="status" style="margin-bottom:16px">${icon('key', 18)}<div><strong>Client secret</strong>: copy it now; it won't be shown again.
+            <div style="margin-top:6px">${copyable(o.secret)}</div></div></div>`
         : ''}
-      <section class="card">
-        <div class="row"><h2>Credentials</h2>
-          <span class="badge ${a.status === 'active' ? 'active' : 'suspended'}">${a.status}</span></div>
-        <dl>
-          <dt>Client ID</dt><dd><code>${c.clientId}</code></dd>
-          <dt>Client secret</dt><dd>${c.tokenEndpointAuthMethod === 'none' ? 'None (public client, PKCE required)' : html`<span class="muted">Hidden</span>`}</dd>
-          <dt>Client authentication</dt><dd><code>${c.tokenEndpointAuthMethod}</code></dd>
-          <dt>Scopes</dt><dd><code>${c.scopes.join(' ')}</code></dd>
-        </dl>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">
-          ${c.tokenEndpointAuthMethod !== 'none' ? post('rotate-secret', 'Rotate secret') : ''}
-          ${post('status', a.status === 'active' ? 'Disable' : 'Enable', a.status === 'active' ? 'danger' : 'secondary', html`<input type="hidden" name="status" value="${a.status === 'active' ? 'disabled' : 'active'}">`)}
-        </div>
-      </section>
-      <section class="card">
-        <div class="row"><h2>Endpoints</h2><span class="hint">Paste these into the app's SSO settings</span></div>
-        <dl>${endpoints.map(([k, v]) => html`<dt>${k}</dt><dd><code style="word-break:break-all">${v}</code></dd>`)}</dl>
-      </section>
-      <section class="card">
-        <div class="row"><h2>Assigned users (${assigned.length})</h2></div>
-        ${candidates.length
-          ? html`<form method="post" action="${base}/admin/apps/${a.id}/assign" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
-              <input type="hidden" name="_csrf" value="${csrf}">
-              <select name="userId" required style="flex:1;min-width:220px;padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit">
-                ${candidates.map((u) => html`<option value="${u.id}">${u.email}</option>`)}</select>
-              <button class="btn" type="submit">Assign</button></form>`
-          : ''}
-        ${assigned.length === 0
-          ? html`<p class="muted">Nobody can sign in to this app yet. Assign users above.</p>`
-          : html`<div class="table-wrap"><table><thead><tr><th>User</th><th>Status</th><th></th></tr></thead><tbody>
-              ${assigned.map(
-                (x) => html`<tr><td>${x.email}</td><td><span class="badge ${x.status}">${x.status}</span></td>
-                  <td>${post(`unassign/${x.id}`, 'Remove')}</td></tr>`,
-              )}</tbody></table></div>`}
-      </section>
-      <section class="card" style="max-width:720px">
-        <h2 style="margin-top:0;font-size:17px">Settings</h2>
-        ${o.error ? html`<div class="err" role="alert">${o.error}</div>` : ''}
-        <form method="post" action="${base}/admin/apps/${a.id}">
-          ${formFields(form, csrf)}
-          <button type="submit" style="width:auto;padding:10px 18px">Save changes</button>
-        </form>
-      </section>
-      <section class="card">
-        <div class="row"><h2>Delete application</h2>${post('delete', 'Delete', 'danger')}</div>
-        <p class="hint">Removes its credentials and assignments. Users will no longer be able to sign in to it.</p>
-      </section>`,
+      ${o.error ? html`<div class="err" role="alert">${o.error}</div>` : ''}
+      ${body}`,
       o.error ? 400 : 200,
     );
   }
 
-  app.get<{ Params: { id: string } }>('/admin/apps/:id', { preHandler: orgAdmin }, (req, reply) => detailPage(req, reply, req.params.id));
+  app.get<{ Params: { id: string }; Querystring: { tab?: string } }>('/admin/apps/:id', { preHandler: orgAdmin }, (req, reply) => {
+    const tab = (TABS as readonly string[]).includes(req.query.tab ?? '') ? (req.query.tab as Tab) : 'quickstart';
+    return detail(req, reply, req.params.id, tab);
+  });
 
-  app.post<{ Params: { id: string }; Body: AppForm }>('/admin/apps/:id', { preHandler: orgAdmin, preValidation: app.csrfProtection }, async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: Form }>('/admin/apps/:id', { preHandler: orgAdmin, preValidation: app.csrfProtection }, async (req, reply) => {
     const row = await load(req, req.params.id);
-    if (!row?.c) return reply.code(404).send();
-    const f = parseForm(req.body);
-    if (!f.data) return detailPage(req, reply, row.a.id, { error: f.error, form: f.v });
+    if (!row) return reply.code(404).send();
+    const conn = connectorById(row.a.connector);
+    const f = parse(conn, req.body);
+    if (!f.data) return detail(req, reply, row.a.id, 'settings', { error: f.error, form: f.v });
     const d = f.data;
     let secret: string | null = null;
-    // Switching from a public to a confidential client needs a secret.
     if (d.authMethod !== 'none' && !row.c.clientSecretEnc) secret = newSecret();
     await db.transaction(async (tx) => {
-      await tx.update(applications).set({ name: d.name, updatedAt: new Date() }).where(eq(applications.id, row.a.id));
+      await tx
+        .update(applications)
+        .set({ name: d.name, connectorConfig: conn.fields ? d.config : row.a.connectorConfig, updatedAt: new Date() })
+        .where(eq(applications.id, row.a.id));
       await tx
         .update(oidcClients)
         .set({
@@ -321,16 +461,16 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
         .where(eq(oidcClients.appId, row.a.id));
     });
     await log(req, 'app.updated', row.a.id);
-    return detailPage(req, reply, row.a.id, { notice: html`Saved.`, secret });
+    return detail(req, reply, row.a.id, 'settings', { notice: html`${icon('check', 16)} Saved.`, secret });
   });
 
   app.post<{ Params: { id: string } }>('/admin/apps/:id/rotate-secret', { preHandler: orgAdmin, preValidation: app.csrfProtection }, async (req, reply) => {
     const row = await load(req, req.params.id);
-    if (!row?.c || row.c.tokenEndpointAuthMethod === 'none') return reply.code(404).send();
+    if (!row || row.c.tokenEndpointAuthMethod === 'none') return reply.code(404).send();
     const secret = newSecret();
     await db.update(oidcClients).set({ clientSecretEnc: enc(row.a.id, secret) }).where(eq(oidcClients.appId, row.a.id));
     await log(req, 'app.secret.rotated', row.a.id);
-    return detailPage(req, reply, row.a.id, { secret, notice: html`Secret rotated. The old secret stopped working immediately; update the app.` });
+    return detail(req, reply, row.a.id, 'credentials', { secret, notice: html`Secret rotated. The old secret stopped working; update your app.` });
   });
 
   app.post<{ Params: { id: string }; Body: { status?: string } }>('/admin/apps/:id/status', { preHandler: orgAdmin, preValidation: app.csrfProtection }, async (req, reply) => {
@@ -339,7 +479,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
     const status = req.body?.status === 'disabled' ? 'disabled' : 'active';
     await db.update(applications).set({ status, updatedAt: new Date() }).where(eq(applications.id, row.a.id));
     await log(req, 'app.updated', row.a.id, { status });
-    return detailPage(req, reply, row.a.id, { notice: html`Application ${status === 'active' ? 'enabled' : 'disabled'}.` });
+    return detail(req, reply, row.a.id, 'settings', { notice: html`Application ${status === 'active' ? 'enabled' : 'disabled'}.` });
   });
 
   app.post<{ Params: { id: string }; Body: { userId?: string } }>('/admin/apps/:id/assign', { preHandler: orgAdmin, preValidation: app.csrfProtection }, async (req, reply) => {
@@ -350,7 +490,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
     if (!u) return reply.code(404).send();
     await db.insert(appAssignments).values({ tenantId: req.tenant.id, appId: row.a.id, userId: u.id }).onConflictDoNothing();
     await log(req, 'app.assigned', row.a.id, { userId: u.id });
-    return detailPage(req, reply, row.a.id, { notice: html`${u.email} can now sign in to ${row.a.name}.` });
+    return detail(req, reply, row.a.id, 'users', { notice: html`${u.email} can now sign in to ${row.a.name}.` });
   });
 
   app.post<{ Params: { id: string; assignmentId: string } }>(
@@ -361,16 +501,15 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
       if (!row || !isUuid(req.params.assignmentId)) return reply.code(404).send();
       await db.delete(appAssignments).where(and(eq(appAssignments.id, req.params.assignmentId), eq(appAssignments.appId, row.a.id)));
       await log(req, 'app.unassigned', row.a.id, { assignmentId: req.params.assignmentId });
-      return detailPage(req, reply, row.a.id, { notice: html`Assignment removed.` });
+      return detail(req, reply, row.a.id, 'users', { notice: html`Assignment removed.` });
     },
   );
 
   app.post<{ Params: { id: string } }>('/admin/apps/:id/delete', { preHandler: orgAdmin, preValidation: app.csrfProtection }, async (req, reply) => {
     const row = await load(req, req.params.id);
     if (!row) return reply.code(404).send();
-    await db.delete(applications).where(eq(applications.id, row.a.id)); // cascades to client + assignments
+    await db.delete(applications).where(eq(applications.id, row.a.id));
     await log(req, 'app.deleted', row.a.id, { name: row.a.name });
     return reply.redirect(`${area.base(req.tenant)}/admin/apps`, 303);
   });
-
 }

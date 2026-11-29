@@ -6,7 +6,9 @@ import type { MfaDeps } from './mfa-pages.js';
 import { consumeToken, peekToken } from '../auth/tokens.js';
 import type { Db } from '../db/client.js';
 import { tenantAdmins, userCredentials, users } from '../db/schema.js';
-import { consolePage, html, page, type Raw } from '../views/html.js';
+import { html, monogram, page, shell, type Raw } from '../views/html.js';
+import { icon } from '../views/icons.js';
+import { connectorById } from '../connectors.js';
 import { guard, registerAuthPages, type AuthArea } from './auth-pages.js';
 import { registerOrgAdmin } from './org-admin.js';
 import { registerAppsAdmin } from './apps-admin.js';
@@ -34,45 +36,47 @@ export const orgRoutes =
     registerAppsAdmin(app, deps, area);
     registerOidcInteractions(app, deps, area);
 
-    const send = (req: FastifyRequest, reply: FastifyReply, title: string, nav: Raw, body: Raw) =>
-      reply
+    const portal = (req: FastifyRequest, reply: FastifyReply, body: Raw) => {
+      const base = area.base(req.tenant);
+      const u = req.auth!.user;
+      return reply
         .type('text/html')
         .header('cache-control', 'no-store')
         .send(
-          consolePage({
-            title,
-            subtitle: req.auth!.user.email,
+          shell({
+            title: `${req.tenant.name} apps`,
+            org: { name: req.tenant.name, tag: req.tenant.slug },
+            user: { email: u.email, name: [u.givenName, u.familyName].filter(Boolean).join(' ') || null },
             csrf: reply.generateCsrf(),
-            logoutAction: `${area.base(req.tenant)}/logout`,
-            nav,
+            logoutAction: `${base}/logout`,
+            homeHref: `${base}/dashboard`,
+            topLinks: req.auth!.isOrgAdmin ? [{ href: `${base}/admin`, label: 'Admin console' }] : [],
+            menuLinks: [
+              ...(req.auth!.isOrgAdmin ? [{ href: `${base}/admin`, label: 'Admin console', icon: 'settings' as const }] : []),
+              { href: `${base}/security`, label: 'Account security', icon: 'key' as const },
+            ],
             body,
           }),
         );
-
-    const appTiles = async (tenantId: string, userId: string): Promise<Raw> => {
-      const apps = await appsForUser(db, tenantId, userId);
-      return html`<section class="card"><h2 style="margin-top:0;font-size:17px">Your apps</h2>
-        ${apps.length === 0
-          ? html`<p class="muted">No apps assigned yet. Your administrator can give you access.</p>`
-          : html`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px">
-              ${apps.map((a) => {
-                const tile = html`<div style="width:44px;height:44px;border-radius:10px;background:var(--accent);color:var(--accent-text);display:grid;place-items:center;font-weight:700;font-size:20px;margin-bottom:10px">${a.name.slice(0, 1).toUpperCase()}</div>
-                  <div style="font-weight:600">${a.name}</div>`;
-                return a.initiateLoginUri
-                  ? html`<a href="${a.initiateLoginUri}" style="display:block;padding:16px;border:1px solid var(--border);border-radius:12px;text-decoration:none;color:var(--text)">${tile}<div class="hint">Open</div></a>`
-                  : html`<div style="padding:16px;border:1px solid var(--border);border-radius:12px;opacity:.7">${tile}<div class="hint">Sign in from the app itself</div></div>`;
-              })}</div>`}
-      </section>`;
     };
 
     app.get('/dashboard', { preHandler: guard(area) }, async (req, reply) => {
-      const base = area.base(req.tenant);
-      return send(
+      const apps = await appsForUser(db, req.tenant.id, req.auth!.user.id);
+      const u = req.auth!.user;
+      const hello = u.givenName ? `Hi ${u.givenName}` : 'Your apps';
+      return portal(
         req,
         reply,
-        req.tenant.name,
-        html`${req.auth!.isOrgAdmin ? html`<a href="${base}/admin">Admin console</a>` : ''}<a href="${base}/security">Security</a>`,
-        await appTiles(req.tenant.id, req.auth!.user.id),
+        html`<div class="page-head"><div><h1>${hello}</h1><p>${apps.length ? 'Pick an app to sign in.' : 'Apps your administrator gives you will show up here.'}</p></div></div>
+        ${apps.length === 0
+          ? html`<div class="card empty">${monogram('?', 'var(--subtle)', 'lg')}<h2>No apps yet</h2><p>Ask your administrator for access.</p></div>`
+          : html`<div class="apps-grid">${apps.map((a) => {
+              const c = connectorById(a.connector);
+              const inner = html`${monogram(c.mono, c.color, 'lg')}<div class="a-name">${a.name}</div>`;
+              return a.initiateLoginUri
+                ? html`<a class="app-tile" href="${a.initiateLoginUri}">${inner}<div class="a-sub">Open ${icon('external', 13)}</div></a>`
+                : html`<div class="app-tile" title="This app doesn't have a login URL yet; sign in from the app itself">${inner}<div class="a-sub">Open it from the app</div></div>`;
+            })}</div>`}`,
       );
     });
 

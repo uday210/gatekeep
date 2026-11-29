@@ -27,6 +27,7 @@ export async function appsForUser(db: Db, tenantId: string, userId: string) {
       name: applications.name,
       logoUrl: applications.logoUrl,
       protocol: applications.protocol,
+      connector: applications.connector,
       initiateLoginUri: oidcClients.initiateLoginUri,
     })
     .from(applications)

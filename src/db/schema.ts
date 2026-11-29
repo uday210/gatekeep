@@ -246,6 +246,11 @@ export const applications = pgTable(
     name: text('name').notNull(),
     logoUrl: text('logo_url'),
     protocol: appProtocol('protocol').notNull(),
+    /** Catalog entry it was created from: 'salesforce', 'oidc-web', 'oidc-spa', 'oidc-native', ... */
+    connector: text('connector').notNull().default('oidc-web'),
+    /** Connector-specific inputs (e.g. Salesforce My Domain, URL suffix) used to fill in its Quickstart. */
+    connectorConfig: jsonb('connector_config').$type<Record<string, string>>().notNull().default({}),
+    description: text('description'),
     status: appStatus('status').notNull().default('active'),
     showInPortal: boolean('show_in_portal').notNull().default(true),
     createdAt: createdAt(),
