@@ -28,9 +28,13 @@ export function systemTenantLoader(db: Db, ttlMs = 30_000) {
   };
 }
 
+/** Process-wide tenant cache; admin changes call invalidateTenant() so they apply immediately. */
+const tenantCache = new Map<string, { at: number; tenant: Tenant | null }>();
+export const invalidateTenant = (slug: string) => void tenantCache.delete(slug);
+
 /** Small TTL cache so every request doesn't hit the DB for the tenant row. */
 function createTenantCache(db: Db, ttlMs = 30_000) {
-  const cache = new Map<string, { at: number; tenant: Tenant | null }>();
+  const cache = tenantCache;
   return {
     async bySlug(slug: string): Promise<Tenant | null> {
       const hit = cache.get(slug);

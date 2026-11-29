@@ -8,12 +8,14 @@ import type { Db } from '../db/client.js';
 import { tenantAdmins, userCredentials, users } from '../db/schema.js';
 import { consolePage, html, page, type Raw } from '../views/html.js';
 import { guard, registerAuthPages, type AuthArea } from './auth-pages.js';
+import { registerOrgAdmin } from './org-admin.js';
+import type { InviteDeps } from '../invites.js';
 
 type InviteBody = { password?: string; confirm?: string };
 
 /** Org login, invite acceptance, user dashboard and org admin console, mounted inside /t/:tenant. */
 export const orgRoutes =
-  (deps: MfaDeps): FastifyPluginAsync =>
+  (deps: MfaDeps & InviteDeps): FastifyPluginAsync =>
   async (app) => {
     const { db } = deps;
     const area: AuthArea = {
@@ -23,6 +25,7 @@ export const orgRoutes =
       landing: (t) => `/t/${t.slug}/dashboard`,
     };
     const { secondStep } = registerAuthPages(app, deps, area);
+    registerOrgAdmin(app, deps, area);
 
     const send = (req: FastifyRequest, reply: FastifyReply, title: string, nav: Raw, body: Raw) =>
       reply
@@ -47,17 +50,6 @@ export const orgRoutes =
         req.tenant.name,
         html`${req.auth!.isOrgAdmin ? html`<a href="${base}/admin">Admin console</a>` : ''}<a href="${base}/security">Security</a>`,
         html`<section class="card"><h2 style="margin-top:0;font-size:17px">Your apps</h2><p class="muted">No apps assigned yet.</p></section>`,
-      );
-    });
-
-    app.get('/admin', { preHandler: guard(area, (a) => a.isOrgAdmin) }, async (req, reply) => {
-      const base = area.base(req.tenant);
-      return send(
-        req,
-        reply,
-        `${req.tenant.name} · Admin`,
-        html`<a href="${base}/dashboard">My apps</a><a href="${base}/security">Security</a>`,
-        html`<section class="card"><p class="muted">Users, groups, applications and MFA policy arrive in the next steps.</p></section>`,
       );
     });
 

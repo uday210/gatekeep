@@ -17,7 +17,13 @@ export type AuditEvent =
   | 'mfa.challenge.success'
   | 'mfa.challenge.failure'
   | 'mfa.recovery_code.used'
-  | 'mfa.recovery_codes.regenerated';
+  | 'mfa.recovery_codes.regenerated'
+  | 'mfa.reset_by_admin'
+  | 'user.suspended'
+  | 'user.activated'
+  | 'user.unlocked'
+  | 'user.role.changed'
+  | 'org.settings.changed';
 
 /** Best-effort audit write: never fails the request it describes. */
 export async function audit(

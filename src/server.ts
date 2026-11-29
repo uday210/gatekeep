@@ -71,7 +71,7 @@ export async function buildServer() {
   const mfa = createMfa(db, createKek(cfg.KEY_ENCRYPTION_KEY));
   const authDeps = { db, sessions, mfa, secureCookies };
   await app.register(platformRoutes({ ...authDeps, cfg, mailer }), { prefix: '/admin' });
-  await app.register(tenantScope(db, [tenantInfoRoutes(cfg), orgRoutes(authDeps)]), { prefix: '/t/:tenant' });
+  await app.register(tenantScope(db, [tenantInfoRoutes(cfg), orgRoutes({ ...authDeps, cfg, mailer })]), { prefix: '/t/:tenant' });
 
   app.addHook('onClose', async () => {
     await pg.end({ timeout: 5 });

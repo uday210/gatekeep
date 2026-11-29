@@ -5,7 +5,7 @@ import type { MfaDeps } from './mfa-pages.js';
 import type { TenantSettings } from '../db/schema.js';
 import { tenantAdmins, tenants, users } from '../db/schema.js';
 import { sendInvite, type InviteDeps } from '../invites.js';
-import { RESERVED_SLUGS, systemTenantLoader } from '../tenancy.js';
+import { invalidateTenant, RESERVED_SLUGS, systemTenantLoader } from '../tenancy.js';
 import { consolePage, html, type Raw } from '../views/html.js';
 import { guard, registerAuthPages, type AuthArea } from './auth-pages.js';
 
@@ -238,6 +238,7 @@ export const platformRoutes =
           .where(and(eq(tenants.id, req.params.id), eq(tenants.isSystem, false)))
           .returning();
         if (!org) return reply.code(404).send();
+        invalidateTenant(org.slug);
         await audit(db, req, { event: status === 'suspended' ? 'org.suspended' : 'org.activated', tenantId: org.id, actorUserId: req.auth!.user.id, targetType: 'tenant', targetId: org.id });
         return orgDetail(req, reply, org.id, html`Organization ${status === 'suspended' ? 'suspended. Its users can no longer sign in' : 'reactivated'}.`);
       },
