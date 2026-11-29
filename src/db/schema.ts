@@ -262,7 +262,10 @@ export const oidcClients = pgTable(
       .references(() => applications.id, { onDelete: 'cascade' }),
     tenantId: tenantId(),
     clientId: text('client_id').notNull(),
-    clientSecretHash: text('client_secret_hash'), // null for public (PKCE-only) clients
+    /** @deprecated never used; drop in a later migration. */
+    clientSecretHash: text('client_secret_hash'),
+    /** KEK-encrypted client secret (oidc-provider needs the plaintext to verify it). Null for public PKCE clients. */
+    clientSecretEnc: text('client_secret_enc'),
     redirectUris: text('redirect_uris').array().notNull().default(sql`'{}'::text[]`),
     postLogoutRedirectUris: text('post_logout_redirect_uris').array().notNull().default(sql`'{}'::text[]`),
     grantTypes: text('grant_types').array().notNull().default(sql`'{authorization_code,refresh_token}'::text[]`),

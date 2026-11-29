@@ -15,6 +15,8 @@ import { orgRoutes } from './routes/org.js';
 import { createMailer } from './email.js';
 import { createKek } from './crypto/kek.js';
 import { createMfa } from './auth/mfa.js';
+import { createOidc } from './oidc/provider.js';
+import { oidcProtocolRoutes } from './oidc/routes.js';
 
 export async function buildServer() {
   const cfg = loadConfig();
@@ -68,10 +70,15 @@ export async function buildServer() {
   const sessions = createSessionStore(db, { secureCookies });
   const mailer = createMailer(cfg, app.log);
   if (!mailer.configured) app.log.warn('RESEND_API_KEY not set: invite links are shown in the admin console instead of emailed');
-  const mfa = createMfa(db, createKek(cfg.KEY_ENCRYPTION_KEY));
+  const kek = createKek(cfg.KEY_ENCRYPTION_KEY);
+  const mfa = createMfa(db, kek);
+  const oidc = createOidc({ db, kek, cfg, sessions, log: app.log, secureCookies });
   const authDeps = { db, sessions, mfa, secureCookies };
   await app.register(platformRoutes({ ...authDeps, cfg, mailer }), { prefix: '/admin' });
-  await app.register(tenantScope(db, [tenantInfoRoutes(cfg), orgRoutes({ ...authDeps, cfg, mailer })]), { prefix: '/t/:tenant' });
+  await app.register(
+    tenantScope(db, [tenantInfoRoutes(cfg), oidcProtocolRoutes(oidc), orgRoutes({ ...authDeps, cfg, mailer, kek, oidc })]),
+    { prefix: '/t/:tenant' },
+  );
 
   app.addHook('onClose', async () => {
     await pg.end({ timeout: 5 });

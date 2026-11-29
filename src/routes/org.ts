@@ -9,13 +9,18 @@ import { tenantAdmins, userCredentials, users } from '../db/schema.js';
 import { consolePage, html, page, type Raw } from '../views/html.js';
 import { guard, registerAuthPages, type AuthArea } from './auth-pages.js';
 import { registerOrgAdmin } from './org-admin.js';
+import { registerAppsAdmin } from './apps-admin.js';
+import { registerOidcInteractions } from '../oidc/routes.js';
+import type { Oidc } from '../oidc/provider.js';
+import type { Kek } from '../crypto/kek.js';
+import { appsForUser } from '../apps.js';
 import type { InviteDeps } from '../invites.js';
 
 type InviteBody = { password?: string; confirm?: string };
 
 /** Org login, invite acceptance, user dashboard and org admin console, mounted inside /t/:tenant. */
 export const orgRoutes =
-  (deps: MfaDeps & InviteDeps): FastifyPluginAsync =>
+  (deps: MfaDeps & InviteDeps & { kek: Kek; oidc: Oidc }): FastifyPluginAsync =>
   async (app) => {
     const { db } = deps;
     const area: AuthArea = {
@@ -26,6 +31,8 @@ export const orgRoutes =
     };
     const { secondStep } = registerAuthPages(app, deps, area);
     registerOrgAdmin(app, deps, area);
+    registerAppsAdmin(app, deps, area);
+    registerOidcInteractions(app, deps, area);
 
     const send = (req: FastifyRequest, reply: FastifyReply, title: string, nav: Raw, body: Raw) =>
       reply
@@ -42,6 +49,22 @@ export const orgRoutes =
           }),
         );
 
+    const appTiles = async (tenantId: string, userId: string): Promise<Raw> => {
+      const apps = await appsForUser(db, tenantId, userId);
+      return html`<section class="card"><h2 style="margin-top:0;font-size:17px">Your apps</h2>
+        ${apps.length === 0
+          ? html`<p class="muted">No apps assigned yet. Your administrator can give you access.</p>`
+          : html`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px">
+              ${apps.map((a) => {
+                const tile = html`<div style="width:44px;height:44px;border-radius:10px;background:var(--accent);color:var(--accent-text);display:grid;place-items:center;font-weight:700;font-size:20px;margin-bottom:10px">${a.name.slice(0, 1).toUpperCase()}</div>
+                  <div style="font-weight:600">${a.name}</div>`;
+                return a.initiateLoginUri
+                  ? html`<a href="${a.initiateLoginUri}" style="display:block;padding:16px;border:1px solid var(--border);border-radius:12px;text-decoration:none;color:var(--text)">${tile}<div class="hint">Open</div></a>`
+                  : html`<div style="padding:16px;border:1px solid var(--border);border-radius:12px;opacity:.7">${tile}<div class="hint">Sign in from the app itself</div></div>`;
+              })}</div>`}
+      </section>`;
+    };
+
     app.get('/dashboard', { preHandler: guard(area) }, async (req, reply) => {
       const base = area.base(req.tenant);
       return send(
@@ -49,7 +72,7 @@ export const orgRoutes =
         reply,
         req.tenant.name,
         html`${req.auth!.isOrgAdmin ? html`<a href="${base}/admin">Admin console</a>` : ''}<a href="${base}/security">Security</a>`,
-        html`<section class="card"><h2 style="margin-top:0;font-size:17px">Your apps</h2><p class="muted">No apps assigned yet.</p></section>`,
+        await appTiles(req.tenant.id, req.auth!.user.id),
       );
     });
 

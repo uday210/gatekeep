@@ -60,7 +60,17 @@ export function createSessionStore(db: Db, opts: { secureCookies: boolean }) {
     },
 
     async load(req: FastifyRequest, tenant: Tenant): Promise<Auth | null> {
-      const token = req.cookies[sessionCookieName(tenant, opts.secureCookies)];
+      return this.loadToken(req.cookies[sessionCookieName(tenant, opts.secureCookies)], tenant);
+    },
+
+    /** Same as load(), from a raw Cookie header (used inside oidc-provider, which sees the Node request). */
+    async loadFromCookieHeader(header: string | undefined, tenant: Tenant): Promise<Auth | null> {
+      const name = sessionCookieName(tenant, opts.secureCookies);
+      const pair = (header ?? '').split(/;\s*/).find((c) => c.startsWith(`${name}=`));
+      return this.loadToken(pair ? decodeURIComponent(pair.slice(name.length + 1)) : undefined, tenant);
+    },
+
+    async loadToken(token: string | undefined, tenant: Tenant): Promise<Auth | null> {
       if (!token) return null;
       const now = new Date();
       const [row] = await db

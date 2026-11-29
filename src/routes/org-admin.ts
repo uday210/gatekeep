@@ -32,7 +32,7 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
           subtitle: `Org admin · ${req.auth!.user.email}`,
           csrf: reply.generateCsrf(),
           logoutAction: `${base}/logout`,
-          nav: html`<a href="${base}/admin/users">Users</a><a href="${base}/admin/settings">Settings</a>
+          nav: html`<a href="${base}/admin/users">Users</a><a href="${base}/admin/apps">Applications</a><a href="${base}/admin/settings">Settings</a>
             <a href="${base}/dashboard">My apps</a><a href="${base}/security">Security</a>`,
           body,
         }),

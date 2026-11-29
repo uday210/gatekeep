@@ -15,6 +15,13 @@
       "when": 1795982894007,
       "tag": "0001_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795986608955,
+      "tag": "0002_oidc_client_secret_enc",
+      "breakpoints": true
     }
   ]
 }

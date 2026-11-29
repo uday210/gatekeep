@@ -174,7 +174,7 @@ Supabase notes:
 - [ ] Account lockout and rate limiting (`@fastify/rate-limit`)
 - [ ] Audit log for login success and failure, MFA events and admin changes
 
-### Phase 2: OIDC provider (4–6 days)
+### Phase 2: OIDC provider ✅ done (2026-11-29)
 - [ ] Mount `oidc-provider` at `/oauth2` with:
   - `findAccount` → loads the user from Supabase and returns claims (`sub`, `email`, `email_verified`, `given_name`, `family_name`, `preferred_username`, `federation_id`)
   - Postgres **adapter** backed by the `oidc_payloads` table
@@ -230,50 +230,80 @@ Covered in detail in [§4.2](#42-saml--salesforce-single-sign-on-settings).
 
 > In Salesforce, **My Domain** must be deployed. Replace `<mydomain>` below.
 
-### 4.1 OIDC → Salesforce Auth. Provider
+### 4.1 OIDC → Salesforce Auth. Provider (available now)
 
-**In ssoApp (admin console): create an OIDC app**
-- Redirect URI: `https://<mydomain>.my.salesforce.com/services/authcallback/<UrlSuffix>`
-- Grant types: `authorization_code`, `refresh_token`
-- Scopes: `openid email profile`
-- Copy the client_id and client_secret
+Replace `<org>` with your Gatekeep org slug, `<mydomain>` with your Salesforce My Domain, and `<host>` with
+`gatekeep-production-355b0a3a.up.railway.app` (later your custom domain). The URL suffix below is `Gatekeep`.
 
-**In Salesforce: Setup → Auth. Providers → New → "Open ID Connect"**
+**Step 1: in Gatekeep, as org admin: Applications → Add application**
+- Name: `Salesforce`
+- Redirect URI: `https://<mydomain>.my.salesforce.com/services/authcallback/Gatekeep`
+- Login URL for the dashboard tile: `https://<mydomain>.my.salesforce.com/services/auth/sso/Gatekeep`
+- Client authentication: `client_secret_basic`
+- Create, then copy the **Client ID** and **Client secret** (the secret is shown once)
+- Under **Assigned users**, assign the people who may sign in to Salesforce
+
+**Step 2: in Salesforce: Setup → Apex Classes → New**: paste the registration handler (below).
+
+**Step 3: in Salesforce: Setup → Auth. Providers → New → Provider Type "Open ID Connect"**
 
 | Field | Value |
 |---|---|
-| Name / URL Suffix | `ssoApp` |
-| Consumer Key | client_id |
-| Consumer Secret | client_secret |
-| Authorize Endpoint URL | `https://<host>/t/<tenant>/oauth2/auth` |
-| Token Endpoint URL | `https://<host>/t/<tenant>/oauth2/token` |
-| User Info Endpoint URL | `https://<host>/t/<tenant>/oauth2/me` |
-| Token Issuer | `https://<host>/t/<tenant>` (must match the `iss` claim exactly) |
+| Name | `Gatekeep` |
+| URL Suffix | `Gatekeep` (must match the redirect URI from step 1) |
+| Consumer Key | Client ID |
+| Consumer Secret | Client secret |
+| Authorize Endpoint URL | `https://<host>/t/<org>/oauth2/auth` |
+| Token Endpoint URL | `https://<host>/t/<org>/oauth2/token` |
+| User Info Endpoint URL | `https://<host>/t/<org>/oauth2/me` |
+| Token Issuer | `https://<host>/t/<org>` (exactly, no trailing slash) |
 | Default Scopes | `openid email profile` |
-| Registration Handler | Apex class (see below) |
-| Execute Registration As | an admin user |
+| Send access token in header | ✅ checked (we don't accept tokens in the query string) |
+| Send client credentials in header | ✅ checked (matches `client_secret_basic`) |
+| Include Consumer Secret in SOAP API Responses | unchecked |
+| Registration Handler | `GatekeepRegHandler` |
+| Execute Registration As | a Salesforce admin user |
 
-(The exact endpoint paths come from our discovery document. Copy them from `/.well-known/openid-configuration`.)
+Save. Salesforce then shows the **Callback URL**. It must equal the Gatekeep redirect URI from step 1.
 
-**Registration Handler (Apex)**: maps the IdP user to a Salesforce user:
+**Step 4: Setup → My Domain → Authentication Configuration → Edit** → check **Gatekeep** → Save.
+The Salesforce login page now shows a **Gatekeep** button. The dashboard tile goes straight there.
+
+**Registration handler (Apex)**: links a Gatekeep user to an existing, active Salesforce user.
+It matches on Federation ID first (set `federation_id` on the Gatekeep user and `FederationIdentifier` on the
+Salesforce user), then on email. It does not create users.
 ```apex
-global class SsoAppRegHandler implements Auth.RegistrationHandler {
+global class GatekeepRegHandler implements Auth.RegistrationHandler {
+    public class GatekeepRegException extends Exception {}
+
     global User createUser(Id portalId, Auth.UserData data) {
-        // Option A: match an existing user only (recommended)
-        List<User> u = [SELECT Id FROM User WHERE FederationIdentifier = :data.identifier
-                        OR Email = :data.email LIMIT 1];
-        if (!u.isEmpty()) return u[0];
-        return null; // or create a new user (JIT) here
+        String fedId = data.attributeMap.get('federation_id');
+        List<User> matches = new List<User>();
+        if (String.isNotBlank(fedId)) {
+            matches = [SELECT Id FROM User WHERE FederationIdentifier = :fedId AND IsActive = true LIMIT 1];
+        }
+        if (matches.isEmpty() && String.isNotBlank(data.email)) {
+            matches = [SELECT Id FROM User WHERE Email = :data.email AND IsActive = true LIMIT 2];
+            if (matches.size() > 1) {
+                throw new GatekeepRegException('More than one Salesforce user has this email; set a Federation ID.');
+            }
+        }
+        if (matches.isEmpty()) {
+            throw new GatekeepRegException('No active Salesforce user matches this Gatekeep account.');
+        }
+        return matches[0];
     }
     global void updateUser(Id userId, Id portalId, Auth.UserData data) {
-        // optionally sync name/email
+        // Nothing to sync for now.
     }
 }
 ```
 
-**Turn it on:** Setup → My Domain → Authentication Configuration → check **ssoApp**.
-The Salesforce login page then shows a "Log in with ssoApp" button.
-Direct SSO link (used for the portal tile): `https://<mydomain>.my.salesforce.com/services/auth/sso/ssoApp`
+**Troubleshooting**
+- *"redirect_uri did not match"*: the Gatekeep redirect URI must equal Salesforce's Callback URL exactly.
+- *"You don't have access"*: assign the user to the Salesforce app in Gatekeep.
+- *No user returned / handler error*: the Salesforce user's email (or Federation ID) must match the Gatekeep user.
+- Salesforce's **Test-Only Initialization URL** (on the Auth. Provider page) shows the raw user data it received.
 
 ### 4.2 SAML → Salesforce Single Sign-On Settings
 

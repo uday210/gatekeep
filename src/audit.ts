@@ -23,7 +23,15 @@ export type AuditEvent =
   | 'user.activated'
   | 'user.unlocked'
   | 'user.role.changed'
-  | 'org.settings.changed';
+  | 'org.settings.changed'
+  | 'app.created'
+  | 'app.updated'
+  | 'app.deleted'
+  | 'app.secret.rotated'
+  | 'app.assigned'
+  | 'app.unassigned'
+  | 'app.sso'
+  | 'app.access.denied';
 
 /** Best-effort audit write: never fails the request it describes. */
 export async function audit(
