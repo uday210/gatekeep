@@ -8,8 +8,8 @@ A multi-tenant Identity Provider (OIDC + SAML 2.0). See [PLAN.md](PLAN.md) for t
 cp .env.example .env        # fill in DATABASE_URL (Supabase session pooler), keys, admin creds
 npm install
 npm run db:migrate          # applies db/migrations to Supabase
-npm run seed                # creates the first tenant + platform admin
-npm run dev                 # http://localhost:3000/healthz, http://localhost:3000/t/default/
+npm run seed                # creates the "platform" system tenant + super admin
+npm run dev                 # http://localhost:3000/healthz
 ```
 
 Generate the secrets:

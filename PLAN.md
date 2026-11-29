@@ -54,28 +54,77 @@ https://<service>.up.railway.app/t/<tenantSlug>/.well-known/openid-configuration
 https://<service>.up.railway.app/t/<tenantSlug>/oauth2/auth | /token | /me | /jwks
 https://<service>.up.railway.app/t/<tenantSlug>/saml/<appId>/metadata | /sso
 https://<service>.up.railway.app/t/<tenantSlug>/login        ← tenant-branded login
-https://<service>.up.railway.app/admin                       ← platform + tenant admin console
+https://<service>.up.railway.app/admin                       ← super admin console
+https://<service>.up.railway.app/t/<tenantSlug>/admin        ← org admin console
+https://<service>.up.railway.app/t/<tenantSlug>/dashboard    ← user app tiles
 ```
 
 - **One `oidc-provider` instance per tenant.** Each is created lazily on the first request and kept in an LRU cache. Each tenant has its **own signing keys**, clients, cookies and sessions.
 - **Tenant isolation.** Every table carries `tenant_id`, and every query is scoped through a `tenantContext`. As defense in depth, Postgres RLS policies check `current_setting('app.tenant_id')`.
-- **Roles.** `platform_admin` manages tenants. Within a tenant, `tenant_admin` manages that tenant's users and apps, and `user` can only reach the portal.
+- **Roles.** There are three levels (super admin, org admin and user), described below.
 - **Domains.** We start on Railway's `*.up.railway.app` domain. When you buy a domain, you add it in Railway as a custom domain and set `PUBLIC_URL`. The issuer then changes, so **each Salesforce Auth Provider and SAML config must be updated once**. Later, per-tenant subdomains (`acme.id.yourdomain.com`) can use a Railway wildcard domain, with `tenants.custom_domain` mapping each host to a tenant.
+
+### Roles and what each one sees
+
+"Organization" (org) and "tenant" mean the same thing here. The code uses `tenant`.
+
+| | **1. Super admin** | **2. Org admin** | **3. User** |
+|---|---|---|---|
+| Who | You, the platform operator | An admin of one customer organization | A member of one organization |
+| Signs in at | `/admin` (backed by the reserved `platform` tenant) | `/t/<org>/login`, which leads to `/t/<org>/admin` | `/t/<org>/login`, which leads to `/t/<org>/dashboard` |
+| Can do | Create, suspend and delete orgs; invite each org's first admin; see and manage any org's users (support); platform-wide audit log; platform settings (email sender, default SMS provider); impersonate or "view as org admin" (audited) | Org settings and branding; **create SAML and OIDC apps**; add, invite, import (CSV), suspend and unlock users; groups; assign apps to users or groups; **MFA policy for the org**; reset a user's password or MFA; org audit log; rotate signing keys | See **app tiles** for the apps they're assigned to and click one to sign in; manage their own profile and password; **enroll and manage OTP factors**; see and revoke their active sessions |
+| Stored as | Row in `platform_admins`. The user lives in the system tenant (`tenants.is_system = true`) | Row in `tenant_admins` (`owner` or `admin`) | Row in `users` |
+
+Keeping super admins in their own system tenant means they never show up in a customer org's user list. Every login (super admin, org admin or user) goes through the same login, MFA and session code.
+
+**Onboarding flow**
+1. The super admin creates org "Acme" (slug `acme`) and enters the first admin's email.
+2. That admin receives an **invite email**, sets a password, and enrolls MFA if the org requires it.
+3. The org admin creates the Salesforce app (SAML or OIDC), invites users, and assigns the app to them.
+4. Users accept their invites, sign in at `/t/acme/login`, and see a Salesforce tile on the dashboard. Clicking it signs them in to Salesforce.
+
+### Login and MFA (OTP)
+
+Every user signs in with **email + password**, then a second factor if the org policy calls for one or the user turned one on.
+
+**Factors (users enroll on their own Security page)**
+
+| Factor | How | Notes |
+|---|---|---|
+| **Authenticator app (TOTP)** | QR code → Google Authenticator, Microsoft Authenticator, Authy, 1Password and similar | Default and recommended. Free, works offline |
+| **Email OTP** | 6-digit code sent to the user's verified email | Uses the platform's email provider (Resend) |
+| **SMS OTP** | 6-digit code sent by SMS | Twilio. The platform default, or the org brings its own Twilio account (stored encrypted in `tenant_integrations`) |
+| **Passkey / security key (WebAuthn)** | Touch ID, Windows Hello, YubiKey | Later phase. Strongest and phishing-resistant |
+| **Recovery codes** | 10 single-use codes shown at enrollment | Always generated together with the first factor |
+
+**Org MFA policy (set by the org admin)**
+- `mode`: `off` | `optional` (users may enroll) | `required` (users must enroll at their next login)
+- `requireForAdmins`: always require MFA for org admins (on by default)
+- `allowedFactors`: which of the factors above this org allows
+- Super admins always have MFA required.
+
+**One-time code rules:** 6 digits, 5-minute lifetime, at most 5 tries, single use, stored as a hash in `action_tokens`. Sending is rate-limited per user and per IP.
 
 ---
 
 ## 2. Data model (Supabase migrations)
 
 ```
-tenants            id, slug (unique, used in URL), name, status, branding jsonb,
-                   custom_domain (nullable, later), settings jsonb (password/MFA policy), created_at
+tenants            id, slug (unique, used in URL), name, status, is_system (the 'platform' tenant),
+                   branding jsonb, custom_domain (nullable, later),
+                   settings jsonb (password policy, MFA policy, session TTL), created_at
 tenant_admins      tenant_id, user_id, role ('owner'|'admin')
-platform_admins    user_id
-users              id, tenant_id, email (unique per tenant), email_verified, given_name,
-                   family_name, username, federation_id, status (active/locked/suspended),
-                   created_at, last_login_at
+platform_admins    user_id                        -- super admins (users in the system tenant)
+tenant_integrations tenant_id, kind ('sms_twilio'|'email_smtp'), config_enc   -- org-owned providers
+users              id, tenant_id, email (unique per tenant), email_verified, phone, phone_verified,
+                   given_name, family_name, username, federation_id,
+                   status (invited/active/locked/suspended), created_at, last_login_at
 user_credentials   user_id, password_hash, password_updated_at, failed_attempts, locked_until
-mfa_factors        id, user_id, type (totp/webauthn), secret_enc / credential_public_key, label
+mfa_factors        id, user_id, type (totp/email_otp/sms_otp/webauthn), label,
+                   secret_enc (TOTP) | credential_id + public_key (WebAuthn), verified_at, last_used_at
+recovery_codes     id, user_id, code_hash, used_at
+action_tokens      id, tenant_id, user_id, purpose (invite/password_reset/email_verify/otp_login/otp_enroll),
+                   token_hash, expires_at, consumed_at, attempts
 groups             id, tenant_id, name
 group_members      group_id, user_id
 applications       id, tenant_id, name, logo_url, protocol ('oidc' | 'saml'), status
@@ -113,13 +162,17 @@ Supabase notes:
 - [ ] Start on the Railway-generated domain (`*.up.railway.app`). Switch to a custom domain when it's bought, then update the Salesforce configs once.
 - [ ] Env vars: `DATABASE_URL`, `PUBLIC_URL`, `KEY_ENCRYPTION_KEY`, `COOKIE_SECRETS`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD`
 
-### Phase 1: Directory and login (3–5 days)
-- [ ] Users CRUD (admin API), argon2id hashing, password policy
-- [ ] Hosted login page: email → password → (MFA) → session cookie (`__Host-` prefix, HttpOnly, Secure, SameSite=Lax)
+### Phase 1: Directory, login, roles and MFA (6–8 days)
+- [ ] Seed the system tenant `platform` and the first super admin from env
+- [ ] Hosted login page: email → password → MFA challenge → session cookie (`__Host-` prefix, HttpOnly, Secure, SameSite=Lax)
+- [ ] Role guards: `requireSuperAdmin`, `requireOrgAdmin(tenant)`, `requireUser(tenant)`
+- [ ] **Super admin:** create, suspend and list orgs; invite the first org admin
+- [ ] **Org admin:** user CRUD, invite by email, CSV import, groups, unlock, reset password or MFA
+- [ ] Invite and reset flows through `action_tokens` and email (Resend)
+- [ ] **MFA:** TOTP enrollment (QR code via `otplib` + `qrcode`), email OTP, recovery codes, org MFA policy with forced enrollment
+- [ ] SMS OTP over Twilio (platform default plus the org's own credentials)
 - [ ] Account lockout and rate limiting (`@fastify/rate-limit`)
-- [ ] Forgot/reset password through email (Resend or SendGrid), email verification
-- [ ] Bootstrap the first admin user from env, and give admins a role
-- [ ] Audit log for login success and failure and for admin changes
+- [ ] Audit log for login success and failure, MFA events and admin changes
 
 ### Phase 2: OIDC provider (4–6 days)
 - [ ] Mount `oidc-provider` at `/oauth2` with:
@@ -149,15 +202,16 @@ Covered in detail in [§4.1](#41-oidc--salesforce-auth-provider).
 ### Phase 5: Salesforce over SAML (1 day)
 Covered in detail in [§4.2](#42-saml--salesforce-single-sign-on-settings).
 
-### Phase 6: Admin console and user portal (4–6 days)
-- [ ] Admin: Users, Groups, Applications (an "Add OIDC app" wizard that shows client_id/secret once; an "Add SAML app" wizard that accepts SP metadata XML or manual fields), Assignments, Signing keys (rotate), Audit log
+### Phase 6: Consoles and user dashboard (4–6 days)
+- [ ] **Super admin console** `/admin`: Orgs list and detail, platform audit log, platform settings
+- [ ] **Org admin console** `/t/<org>/admin`: Users, Groups, Applications (an "Add OIDC app" wizard that shows client_id/secret once; an "Add SAML app" wizard that accepts SP metadata XML or manual fields), Assignments, Signing keys (rotate), Audit log
 - [ ] Copy-ready IdP values for each app (issuer, endpoints, cert download)
-- [ ] User portal `/apps`: tiles for the apps assigned to the user
+- [ ] **User dashboard** `/t/<org>/dashboard`: tiles for the apps assigned to the user (directly or through a group), plus Profile, Security (MFA factors, recovery codes, password) and Sessions
   - SAML tile → IdP-initiated SSO
   - OIDC tile → app's `initiate_login_uri` (for Salesforce: `https://<mydomain>.my.salesforce.com/services/auth/sso/<UrlSuffix>`)
 
 ### Phase 7: Hardening (ongoing)
-- [ ] TOTP MFA enrollment and challenge, then WebAuthn/passkeys
+- [ ] WebAuthn/passkeys as an extra factor
 - [ ] Key rotation: publish the `next` key on JWKS before it becomes `active`
 - [ ] Brute-force protection, IP throttling, breached-password check (HIBP k-anonymity)
 - [ ] Session management: idle and absolute timeouts, "sign out everywhere"

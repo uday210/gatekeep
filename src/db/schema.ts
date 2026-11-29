@@ -23,13 +23,32 @@ const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull(
 const updatedAt = () => timestamp('updated_at', { withTimezone: true }).notNull().defaultNow();
 
 export const tenantStatus = pgEnum('tenant_status', ['active', 'suspended']);
-export const userStatus = pgEnum('user_status', ['active', 'locked', 'suspended']);
+export const userStatus = pgEnum('user_status', ['invited', 'active', 'locked', 'suspended']);
 export const tenantRole = pgEnum('tenant_role', ['owner', 'admin']);
 export const appProtocol = pgEnum('app_protocol', ['oidc', 'saml']);
 export const appStatus = pgEnum('app_status', ['active', 'disabled']);
 export const keyUse = pgEnum('key_use', ['oidc', 'saml']);
 export const keyStatus = pgEnum('key_status', ['next', 'active', 'retired']);
-export const mfaType = pgEnum('mfa_type', ['totp', 'webauthn']);
+export const mfaType = pgEnum('mfa_type', ['totp', 'email_otp', 'sms_otp', 'webauthn']);
+export const integrationKind = pgEnum('integration_kind', ['sms_twilio', 'email_smtp']);
+export const actionPurpose = pgEnum('action_purpose', [
+  'invite',
+  'password_reset',
+  'email_verify',
+  'otp_login',
+  'otp_enroll',
+]);
+
+export type MfaPolicy = {
+  mode: 'off' | 'optional' | 'required';
+  requireForAdmins: boolean;
+  allowedFactors: Array<'totp' | 'email_otp' | 'sms_otp' | 'webauthn'>;
+};
+export type TenantSettings = {
+  mfa?: MfaPolicy;
+  passwordMinLength?: number;
+  sessionTtlMinutes?: number;
+};
 export const nameIdSource = pgEnum('name_id_source', ['email', 'federation_id', 'username', 'id']);
 
 // ───────────────────────────── Tenancy ─────────────────────────────
@@ -41,18 +60,18 @@ export const tenants = pgTable(
     slug: text('slug').notNull(),
     name: text('name').notNull(),
     status: tenantStatus('status').notNull().default('active'),
+    // The single 'platform' tenant that holds super admins. Never shown as a customer org.
+    isSystem: boolean('is_system').notNull().default(false),
     customDomain: text('custom_domain'),
     branding: jsonb('branding').$type<{ logoUrl?: string; primaryColor?: string }>().notNull().default({}),
-    settings: jsonb('settings')
-      .$type<{ mfaRequired?: boolean; passwordMinLength?: number; sessionTtlMinutes?: number }>()
-      .notNull()
-      .default({}),
+    settings: jsonb('settings').$type<TenantSettings>().notNull().default({}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     uniqueIndex('tenants_slug_uq').on(t.slug),
     uniqueIndex('tenants_custom_domain_uq').on(t.customDomain),
+    uniqueIndex('tenants_single_system_uq').on(t.isSystem).where(sql`${t.isSystem}`),
     check('tenants_slug_format', sql`${t.slug} ~ '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'`),
   ],
 );
@@ -66,6 +85,8 @@ export const users = pgTable(
     tenantId: tenantId(),
     email: text('email').notNull(),
     emailVerified: boolean('email_verified').notNull().default(false),
+    phone: text('phone'), // E.164, for SMS OTP
+    phoneVerified: boolean('phone_verified').notNull().default(false),
     username: text('username'),
     givenName: text('given_name'),
     familyName: text('family_name'),
@@ -107,9 +128,65 @@ export const mfaFactors = pgTable(
     publicKey: text('public_key'), // WebAuthn
     signCount: integer('sign_count'),
     verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
-  (t) => [index('mfa_factors_user_idx').on(t.userId)],
+  (t) => [
+    index('mfa_factors_user_idx').on(t.userId),
+    uniqueIndex('mfa_factors_webauthn_cred_uq').on(t.credentialId),
+  ],
+);
+
+export const recoveryCodes = pgTable(
+  'recovery_codes',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('recovery_codes_user_idx').on(t.userId)],
+);
+
+/** Single-use, hashed tokens/codes: invites, password resets, email verification, OTP challenges. */
+export const actionTokens = pgTable(
+  'action_tokens',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    purpose: actionPurpose('purpose').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    consumedAt: timestamp('consumed_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('action_tokens_hash_uq').on(t.tokenHash),
+    index('action_tokens_user_purpose_idx').on(t.userId, t.purpose),
+  ],
+);
+
+/** Org-owned providers (e.g. their own Twilio account for SMS OTP). Config is KEK-encrypted JSON. */
+export const tenantIntegrations = pgTable(
+  'tenant_integrations',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    kind: integrationKind('kind').notNull(),
+    configEnc: text('config_enc').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('tenant_integrations_kind_uq').on(t.tenantId, t.kind)],
 );
 
 export const groups = pgTable(

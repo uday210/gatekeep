@@ -5,6 +5,11 @@ import { tenants } from './db/schema.js';
 
 export type Tenant = typeof tenants.$inferSelect;
 
+/** Holds super admins; served only through /admin, never through /t/:tenant. */
+export const SYSTEM_TENANT_SLUG = 'platform';
+/** Slugs an org may not take (checked when the super admin creates an org). */
+export const RESERVED_SLUGS = new Set([SYSTEM_TENANT_SLUG, 'admin', 'api', 'www', 'auth', 'login', 'static', 'assets']);
+
 declare module 'fastify' {
   interface FastifyRequest {
     tenant: Tenant;
@@ -42,7 +47,7 @@ export function tenantScope(db: Db, routes: FastifyPluginAsync[]): FastifyPlugin
     app.addHook('onRequest', async (req: FastifyRequest<{ Params: { tenant?: string } }>, reply) => {
       const slug = req.params.tenant;
       const tenant = slug ? await tenantsCache.bySlug(slug) : null;
-      if (!tenant || tenant.status !== 'active') {
+      if (!tenant || tenant.status !== 'active' || tenant.isSystem) {
         return reply.code(404).send({ error: 'tenant_not_found' });
       }
       req.tenant = tenant;

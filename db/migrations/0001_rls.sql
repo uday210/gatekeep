@@ -5,7 +5,8 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
-    'tenants','users','user_credentials','mfa_factors','groups','group_members',
+    'tenants','users','user_credentials','mfa_factors','recovery_codes','action_tokens',
+    'tenant_integrations','groups','group_members',
     'platform_admins','tenant_admins','applications','oidc_clients','saml_service_providers',
     'app_assignments','signing_keys','oidc_payloads','idp_sessions','audit_logs'
   ] LOOP
