@@ -23,6 +23,7 @@ export type AuditEvent =
   | 'user.activated'
   | 'user.unlocked'
   | 'user.role.changed'
+  | 'user.updated'
   | 'org.settings.changed'
   | 'app.created'
   | 'app.updated'

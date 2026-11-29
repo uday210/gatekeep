@@ -270,8 +270,9 @@ Save. Salesforce then shows the **Callback URL**. It must equal the Gatekeep red
 The Salesforce login page now shows a **Gatekeep** button. The dashboard tile goes straight there.
 
 **Registration handler (Apex)**: links a Gatekeep user to an existing, active Salesforce user.
-It matches on Federation ID first (set `federation_id` on the Gatekeep user and `FederationIdentifier` on the
-Salesforce user), then on email. It does not create users.
+It matches on Federation ID first, then on email. It does not create users.
+Gatekeep always sends `federation_id`: the value an org admin set on the user (Users → user → Profile), or
+the user's permanent User ID if none is set. Copy it from the user's page into the Salesforce user's **Federation ID** field.
 ```apex
 global class GatekeepRegHandler implements Auth.RegistrationHandler {
     public class GatekeepRegException extends Exception {}

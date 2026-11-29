@@ -10,6 +10,7 @@ import { users } from '../db/schema.js';
 import type { Tenant } from '../tenancy.js';
 import { escape, html, page, raw } from '../views/html.js';
 import { adapterFactory } from './adapter.js';
+import { effectiveFederationId } from '../users.js';
 import { loadOidcSigningKeys } from './keys.js';
 
 const { Check } = interactionPolicy;
@@ -137,7 +138,7 @@ export function createOidc(deps: OidcDeps) {
             given_name: u.givenName ?? undefined,
             family_name: u.familyName ?? undefined,
             preferred_username: u.username ?? u.email,
-            federation_id: u.federationId ?? undefined,
+            federation_id: effectiveFederationId(u),
             updated_at: Math.floor(u.updatedAt.getTime() / 1000),
           }),
         };

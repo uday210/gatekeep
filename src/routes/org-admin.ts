@@ -4,6 +4,7 @@ import { audit, type AuditEvent } from '../audit.js';
 import { idpSessions, mfaFactors, tenantAdmins, tenants, userCredentials, users, type MfaPolicy } from '../db/schema.js';
 import { sendInvite, type InviteDeps } from '../invites.js';
 import { invalidateTenant } from '../tenancy.js';
+import { effectiveFederationId, parseFederationId } from '../users.js';
 import { consolePage, html, type Raw } from '../views/html.js';
 import { guard, type AuthArea } from './auth-pages.js';
 import type { MfaDeps } from './mfa-pages.js';
@@ -47,7 +48,7 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
   app.get('/admin', { preHandler: orgAdmin }, async (req, reply) => reply.redirect(`${area.base(req.tenant)}/admin/users`));
 
   // ── Users list + invite form ────────────────────────────────────
-  type InviteForm = { email?: string; givenName?: string; familyName?: string; admin?: string };
+  type InviteForm = { email?: string; givenName?: string; familyName?: string; federationId?: string; admin?: string };
 
   async function usersPage(req: FastifyRequest, reply: FastifyReply, o: { notice?: Raw; error?: string; form?: InviteForm } = {}) {
     const base = area.base(req.tenant);
@@ -62,6 +63,7 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
         isAdmin: sql<boolean>`exists(select 1 from ${tenantAdmins} where ${tenantAdmins.userId} = ${users.id})`,
         hasMfa: sql<boolean>`exists(select 1 from ${mfaFactors} where ${mfaFactors.userId} = ${users.id} and ${mfaFactors.verifiedAt} is not null)`,
         lockedUntil: userCredentials.lockedUntil,
+        federationId: users.federationId,
       })
       .from(users)
       .leftJoin(userCredentials, eq(userCredentials.userId, users.id))
@@ -84,6 +86,7 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
             <div><label for="email">Email</label><input id="email" name="email" type="email" required maxlength="320" value="${f.email ?? ''}"></div>
             <div><label for="givenName">First name</label><input id="givenName" name="givenName" maxlength="100" value="${f.givenName ?? ''}"></div>
             <div><label for="familyName">Last name</label><input id="familyName" name="familyName" maxlength="100" value="${f.familyName ?? ''}"></div>
+            <div><label for="federationId">Federation ID (optional)</label><input id="federationId" name="federationId" maxlength="255" value="${f.federationId ?? ''}" placeholder="Defaults to the user ID"></div>
             <div><label style="display:flex;gap:8px;align-items:center;margin-top:40px;font-weight:500">
               <input type="checkbox" name="admin" value="1" style="width:auto" ${f.admin ? 'checked' : ''}> Make org admin</label></div>
           </div>
@@ -93,12 +96,13 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
       <section class="card">
         <div class="row"><h2>${rows.length} user${rows.length === 1 ? '' : 's'}</h2></div>
         <div class="table-wrap"><table>
-          <thead><tr><th>User</th><th>Role</th><th>Status</th><th>MFA</th><th>Last login</th></tr></thead>
+          <thead><tr><th>User</th><th>Federation ID</th><th>Role</th><th>Status</th><th>MFA</th><th>Last login</th></tr></thead>
           <tbody>${rows.map((r) => {
             const locked = r.lockedUntil && r.lockedUntil > now;
             const name = [r.givenName, r.familyName].filter(Boolean).join(' ');
             return html`<tr>
               <td><a href="${base}/admin/users/${r.id}">${r.email}</a>${name ? html`<div class="hint">${name}</div>` : ''}</td>
+              <td><code style="font-size:12px;word-break:break-all">${effectiveFederationId(r)}</code>${r.federationId ? '' : html`<div class="hint">user ID</div>`}</td>
               <td>${r.isAdmin ? 'Admin' : 'User'}</td>
               <td><span class="badge ${locked ? 'locked' : r.status}">${locked ? 'locked' : r.status}</span></td>
               <td>${r.hasMfa ? 'On' : '—'}</td>
@@ -116,9 +120,15 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
       email: String(req.body?.email ?? '').trim().toLowerCase(),
       givenName: String(req.body?.givenName ?? '').trim().slice(0, 100),
       familyName: String(req.body?.familyName ?? '').trim().slice(0, 100),
+      federationId: String(req.body?.federationId ?? '').trim(),
       admin: req.body?.admin === '1' ? '1' : undefined,
     };
     if (!EMAIL_RE.test(form.email) || form.email.length > 320) return usersPage(req, reply, { form, error: 'Enter a valid email address.' });
+    const fed = parseFederationId(form.federationId);
+    if (fed.error) return usersPage(req, reply, { form, error: fed.error });
+    if (fed.value && (await federationIdTaken(req.tenant.id, fed.value))) {
+      return usersPage(req, reply, { form, error: `Federation ID "${fed.value}" is already used by another user.` });
+    }
     const [dupe] = await db
       .select({ id: users.id })
       .from(users)
@@ -129,7 +139,14 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
     const user = await db.transaction(async (tx) => {
       const [u] = await tx
         .insert(users)
-        .values({ tenantId: req.tenant.id, email: form.email, givenName: form.givenName || null, familyName: form.familyName || null, status: 'invited' })
+        .values({
+          tenantId: req.tenant.id,
+          email: form.email,
+          givenName: form.givenName || null,
+          familyName: form.familyName || null,
+          federationId: fed.value,
+          status: 'invited',
+        })
         .returning();
       if (form.admin) await tx.insert(tenantAdmins).values({ tenantId: req.tenant.id, userId: u!.id, role: 'admin' });
       return u!;
@@ -137,6 +154,15 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
     const r = await sendInvite(deps, req, { tenant: req.tenant, user, invitedBy: req.auth!.user.id, asAdmin: Boolean(form.admin) });
     return usersPage(req, reply, { notice: inviteNotice(user.email, r) });
   });
+
+  const federationIdTaken = async (tenantId: string, value: string, exceptUserId?: string) => {
+    const [row] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.tenantId, tenantId), eq(users.federationId, value), ...(exceptUserId ? [ne(users.id, exceptUserId)] : [])))
+      .limit(1);
+    return Boolean(row);
+  };
 
   // ── User detail + actions ───────────────────────────────────────
   const loadUser = async (req: FastifyRequest, id: string) => {
@@ -170,6 +196,9 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
           <a href="${base}/admin/users">All users</a></div>
         <dl>
           <dt>Email</dt><dd>${u.email}</dd>
+          <dt>User ID</dt><dd><code style="word-break:break-all">${u.id}</code><div class="hint">Permanent. Sent to apps as the OIDC <code>sub</code>.</div></dd>
+          <dt>Federation ID</dt><dd><code style="word-break:break-all">${effectiveFederationId(u)}</code>
+            <div class="hint">${u.federationId ? 'Custom value.' : 'Not set, so the user ID is used.'} Sent to apps as <code>federation_id</code>. Use it for Salesforce's Federation ID.</div></dd>
           <dt>Role</dt><dd>${adminRow ? `Admin (${adminRow.role})` : 'User'}</dd>
           <dt>Status</dt><dd><span class="badge ${locked ? 'locked' : u.status}">${locked ? 'locked' : u.status}</span></dd>
           <dt>Two-step verification</dt><dd>${hasMfa ? 'On' : 'Off'}</dd>
@@ -186,9 +215,42 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
           ${u.status === 'suspended' ? btn('activate', 'Reactivate') : ''}
         </div>
         ${self ? html`<p class="hint">You can't suspend yourself or change your own role.</p>` : ''}
+      </section>
+      <section class="card" style="max-width:640px">
+        <h2 style="margin-top:0;font-size:17px">Profile</h2>
+        <form method="post" action="${base}/admin/users/${u.id}/profile">
+          <input type="hidden" name="_csrf" value="${csrf}">
+          <div class="grid2">
+            <div><label for="givenName">First name</label><input id="givenName" name="givenName" maxlength="100" value="${u.givenName ?? ''}"></div>
+            <div><label for="familyName">Last name</label><input id="familyName" name="familyName" maxlength="100" value="${u.familyName ?? ''}"></div>
+          </div>
+          <label for="federationId">Federation ID</label>
+          <input id="federationId" name="federationId" maxlength="255" value="${u.federationId ?? ''}" placeholder="${u.id}">
+          <div class="hint">Leave blank to use the user ID. Changing it breaks any app that already linked this user by the old value.</div>
+          <button type="submit" style="width:auto;padding:10px 18px">Save profile</button>
+        </form>
       </section>`,
     );
   }
+
+  app.post<{ Params: { id: string }; Body: { givenName?: string; familyName?: string; federationId?: string } }>(
+    '/admin/users/:id/profile',
+    { preHandler: orgAdmin, preValidation: app.csrfProtection },
+    async (req, reply) => {
+      const u = await loadUser(req, req.params.id);
+      if (!u) return reply.code(404).send();
+      const fed = parseFederationId(req.body?.federationId, u.id);
+      if (fed.error) return userPage(req, reply, u.id, undefined, fed.error);
+      if (fed.value && (await federationIdTaken(req.tenant.id, fed.value, u.id))) {
+        return userPage(req, reply, u.id, undefined, `Federation ID "${fed.value}" is already used by another user.`);
+      }
+      const givenName = String(req.body?.givenName ?? '').trim().slice(0, 100) || null;
+      const familyName = String(req.body?.familyName ?? '').trim().slice(0, 100) || null;
+      await db.update(users).set({ givenName, familyName, federationId: fed.value, updatedAt: new Date() }).where(eq(users.id, u.id));
+      await log(req, 'user.updated', u.id, { federationIdChanged: fed.value !== u.federationId });
+      return userPage(req, reply, u.id, html`Profile saved.`);
+    },
+  );
 
   app.get<{ Params: { id: string } }>('/admin/users/:id', { preHandler: orgAdmin }, (req, reply) => userPage(req, reply, req.params.id));
 
