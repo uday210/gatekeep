@@ -16,6 +16,9 @@ const schema = z.object({
     .string()
     .transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean))
     .refine((a) => a.length > 0 && a.every((x) => x.length >= 32), 'each secret must be >= 32 chars'),
+  // Email (invites, resets, OTP). Without a key, emails are written to the server log instead.
+  RESEND_API_KEY: z.string().optional().transform((v) => v || undefined),
+  EMAIL_FROM: z.string().optional().transform((v) => v || 'Gatekeep <onboarding@resend.dev>'),
 });
 
 export type Config = z.infer<typeof schema>;

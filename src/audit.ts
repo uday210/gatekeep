@@ -6,7 +6,12 @@ export type AuditEvent =
   | 'user.login.success'
   | 'user.login.failure'
   | 'user.login.locked'
-  | 'user.logout';
+  | 'user.logout'
+  | 'user.invited'
+  | 'user.invite.accepted'
+  | 'org.created'
+  | 'org.suspended'
+  | 'org.activated';
 
 /** Best-effort audit write: never fails the request it describes. */
 export async function audit(

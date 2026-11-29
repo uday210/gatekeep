@@ -12,6 +12,7 @@ import { tenantInfoRoutes } from './routes/tenant-info.js';
 import { createSessionStore } from './auth/sessions.js';
 import { platformRoutes } from './routes/platform.js';
 import { orgRoutes } from './routes/org.js';
+import { createMailer } from './email.js';
 
 export async function buildServer() {
   const cfg = loadConfig();
@@ -63,7 +64,9 @@ export async function buildServer() {
   });
 
   const sessions = createSessionStore(db, { secureCookies });
-  await app.register(platformRoutes({ db, sessions }), { prefix: '/admin' });
+  const mailer = createMailer(cfg, app.log);
+  if (!mailer.configured) app.log.warn('RESEND_API_KEY not set: invite links are shown in the admin console instead of emailed');
+  await app.register(platformRoutes({ db, cfg, mailer, sessions }), { prefix: '/admin' });
   await app.register(tenantScope(db, [tenantInfoRoutes(cfg), orgRoutes({ db, sessions })]), { prefix: '/t/:tenant' });
 
   app.addHook('onClose', async () => {

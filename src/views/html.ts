@@ -37,7 +37,37 @@ button.link{width:auto;margin:0;padding:0;background:none;color:var(--accent);fo
 .err{background:var(--danger-bg);color:var(--danger);border-radius:8px;padding:10px 12px;margin-bottom:8px;font-size:14px}
 header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:24px}
 .muted{color:var(--muted)}a{color:var(--accent)}
+.ok{background:color-mix(in srgb,var(--accent) 10%,transparent);border-radius:8px;padding:10px 12px;margin-bottom:16px;font-size:14px;word-break:break-all}
+nav{display:flex;gap:16px;flex-wrap:wrap}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+.row h2{margin:0;font-size:17px}
+a.btn,button.btn{display:inline-block;width:auto;margin:0;padding:8px 14px;border-radius:8px;background:var(--accent);color:var(--accent-text);text-decoration:none;font-weight:600;font-size:14px;border:0}
+button.secondary{background:transparent;color:var(--accent);border:1px solid var(--border)}
+button.danger{background:transparent;color:var(--danger);border:1px solid var(--border)}
+.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--border);vertical-align:middle}th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--border)}
+.badge.active{color:#2b8a3e}.badge.suspended,.badge.locked{color:var(--danger)}.badge.invited{color:#e67700}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}@media(max-width:560px){.grid2{grid-template-columns:1fr}}
+.hint{font-size:12px;color:var(--muted);margin-top:4px}
+form.inline{display:inline}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:0}dt{color:var(--muted)}dd{margin:0}
+.stack>*+*{margin-top:16px}
 `;
+
+/** Signed-in console layout (super admin + org admin + user dashboard). */
+export function consolePage(o: { title: string; subtitle: string; csrf: string; logoutAction: string; nav?: Raw; body: Raw }) {
+  return page(
+    o.title,
+    html`<main class="wrap wide">
+      <header><div><h1>${o.title}</h1><span class="muted">${o.subtitle}</span></div>
+        ${o.nav ? html`<nav>${o.nav}</nav>` : ''}
+        <form method="post" action="${o.logoutAction}"><input type="hidden" name="_csrf" value="${o.csrf}">
+        <button class="link" type="submit">Sign out</button></form></header>
+      <div class="stack">${o.body}</div>
+    </main>`,
+  );
+}
 
 export function page(title: string, body: Raw): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escape(title)}</title><style>${css}</style></head><body>${body.value}</body></html>`;
