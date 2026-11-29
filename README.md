@@ -28,5 +28,5 @@ New tables must also get `ENABLE ROW LEVEL SECURITY`. Add that to the generated 
 
 1. `railway init`, or create a service from this repo in the dashboard.
 2. Set the variables from `.env.example`. Set `PUBLIC_URL` to the generated `https://<service>.up.railway.app` domain, and `NODE_ENV=production`.
-3. Deploy. `railway.json` runs migrations before each deploy and health-checks `/healthz`.
+3. Deploy. `.railway/railway.ts` (Railway IaC) runs migrations before each deploy and health-checks `/healthz`. After editing it, run `railway config plan` then `railway config apply`.
 4. Run the seed once: `railway run npm run seed`.
