@@ -13,6 +13,8 @@ import { createSessionStore } from './auth/sessions.js';
 import { platformRoutes } from './routes/platform.js';
 import { orgRoutes } from './routes/org.js';
 import { createMailer } from './email.js';
+import { createKek } from './crypto/kek.js';
+import { createMfa } from './auth/mfa.js';
 
 export async function buildServer() {
   const cfg = loadConfig();
@@ -66,8 +68,10 @@ export async function buildServer() {
   const sessions = createSessionStore(db, { secureCookies });
   const mailer = createMailer(cfg, app.log);
   if (!mailer.configured) app.log.warn('RESEND_API_KEY not set: invite links are shown in the admin console instead of emailed');
-  await app.register(platformRoutes({ db, cfg, mailer, sessions }), { prefix: '/admin' });
-  await app.register(tenantScope(db, [tenantInfoRoutes(cfg), orgRoutes({ db, sessions })]), { prefix: '/t/:tenant' });
+  const mfa = createMfa(db, createKek(cfg.KEY_ENCRYPTION_KEY));
+  const authDeps = { db, sessions, mfa, secureCookies };
+  await app.register(platformRoutes({ ...authDeps, cfg, mailer }), { prefix: '/admin' });
+  await app.register(tenantScope(db, [tenantInfoRoutes(cfg), orgRoutes(authDeps)]), { prefix: '/t/:tenant' });
 
   app.addHook('onClose', async () => {
     await pg.end({ timeout: 5 });

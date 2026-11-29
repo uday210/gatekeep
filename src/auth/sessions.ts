@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { and, eq, gt } from 'drizzle-orm';
+import { and, eq, gt, sql } from 'drizzle-orm';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Db } from '../db/client.js';
 import { idpSessions, platformAdmins, tenantAdmins, users } from '../db/schema.js';
 import type { Tenant } from '../tenancy.js';
+import { mfaRequiredFor } from './mfa.js';
 
 const DEFAULT_TTL_MINUTES = 12 * 60; // absolute lifetime
 const IDLE_TIMEOUT_MINUTES = 2 * 60;
@@ -17,6 +18,10 @@ export type Auth = {
   amr: string[];
   isOrgAdmin: boolean;
   isSuperAdmin: boolean;
+  /** Policy says this person must use a second factor. */
+  mfaRequired: boolean;
+  /** This session was completed with a second factor. */
+  mfaDone: boolean;
 };
 
 /**
@@ -84,13 +89,23 @@ export function createSessionStore(db: Db, opts: { secureCookies: boolean }) {
         ? await db.select().from(platformAdmins).where(eq(platformAdmins.userId, row.user.id)).limit(1)
         : [];
 
+      const roles = { isOrgAdmin: Boolean(orgAdmin), isSuperAdmin: Boolean(superAdmin) };
       return {
         sessionId: row.session.id,
         user: row.user,
         amr: row.session.amr,
-        isOrgAdmin: Boolean(orgAdmin),
-        isSuperAdmin: Boolean(superAdmin),
+        ...roles,
+        mfaRequired: mfaRequiredFor(tenant, roles),
+        mfaDone: row.session.amr.includes('mfa'),
       };
+    },
+
+    /** Records that this session has now passed a second factor (e.g. after enrolling from a signed-in page). */
+    async markMfa(sessionId: string, method: 'otp') {
+      await db
+        .update(idpSessions)
+        .set({ amr: sql`array(select distinct unnest(${idpSessions.amr} || ${`{mfa,${method}}`}::text[]))` })
+        .where(eq(idpSessions.id, sessionId));
     },
 
     async destroy(req: FastifyRequest, reply: FastifyReply, tenant: Tenant) {

@@ -2,9 +2,11 @@ import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../audit.js';
 import { checkPassword } from '../auth/passwords.js';
-import type { Auth, SessionStore } from '../auth/sessions.js';
+import type { Auth } from '../auth/sessions.js';
 import type { Db } from '../db/client.js';
-import { platformAdmins, users } from '../db/schema.js';
+import { and } from 'drizzle-orm';
+import { platformAdmins, tenantAdmins, users } from '../db/schema.js';
+import { createSecondStep, registerMfaPages, type MfaDeps } from './mfa-pages.js';
 import type { Tenant } from '../tenancy.js';
 import { html, page } from '../views/html.js';
 
@@ -54,17 +56,25 @@ function loginPage(tenant: Tenant, area: AuthArea, opts: { csrf: string; next?: 
   );
 }
 
-export function registerAuthPages(app: FastifyInstance, deps: { db: Db; sessions: SessionStore }, area: AuthArea) {
+export function registerAuthPages(app: FastifyInstance, deps: MfaDeps, area: AuthArea) {
   const { db, sessions } = deps;
+  const secondStep = createSecondStep(deps, area);
 
   app.decorateRequest('auth', null);
 
   /** Resolves the session for every route in this area; guards below decide what to do with it. */
-  app.addHook('preHandler', async (req) => {
+  app.addHook('preHandler', async (req, reply) => {
     req.auth = await sessions.load(req, await area.tenant(req));
     // A super admin's session only counts in the platform area if they're still a platform admin.
     if (area.kind === 'platform' && req.auth && !req.auth.isSuperAdmin) req.auth = null;
+    // Sessions from before MFA became mandatory for this person are not good enough: sign in again.
+    if (req.auth?.mfaRequired && !req.auth.mfaDone) {
+      await sessions.destroy(req, reply, await area.tenant(req));
+      req.auth = null;
+    }
   });
+
+  registerMfaPages(app, deps, area, secondStep);
 
   const renderLogin = async (req: FastifyRequest, reply: FastifyReply, opts: { next?: string; error?: string; email?: string }) => {
     const tenant = await area.tenant(req);
@@ -119,12 +129,22 @@ export function registerAuthPages(app: FastifyInstance, deps: { db: Db; sessions
         return renderLogin(req, reply, { next, email, error });
       }
 
-      // TODO(phase1-step3): if MFA is enrolled or required by policy, stop here and redirect to the MFA challenge.
-      await sessions.create(req, reply, tenant, result.user.id, ['pwd']);
-      await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, result.user.id));
-      await audit(db, req, { event: 'user.login.success', tenantId: tenant.id, actorUserId: result.user.id });
-
-      return reply.redirect(next ?? area.landing(tenant), 303);
+      const [orgAdmin] =
+        area.kind === 'org'
+          ? await db
+              .select({ r: tenantAdmins.role })
+              .from(tenantAdmins)
+              .where(and(eq(tenantAdmins.tenantId, tenant.id), eq(tenantAdmins.userId, result.user.id)))
+              .limit(1)
+          : [];
+      const roles = { isOrgAdmin: Boolean(orgAdmin), isSuperAdmin: area.kind === 'platform' };
+      const to = await secondStep.afterPassword(req, reply, tenant, result.user, roles, next);
+      // Only a finished sign-in counts as success; MFA pages log their own outcome.
+      if (!to.includes('/mfa')) {
+        await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, result.user.id));
+        await audit(db, req, { event: 'user.login.success', tenantId: tenant.id, actorUserId: result.user.id });
+      }
+      return reply.redirect(to, 303);
     },
   );
 
@@ -134,6 +154,7 @@ export function registerAuthPages(app: FastifyInstance, deps: { db: Db; sessions
     await sessions.destroy(req, reply, tenant);
     return reply.redirect(`${area.base(tenant)}/login`, 303);
   });
+  return { secondStep };
 }
 
 /** preHandler guard: redirect to this area's login (keeping the target) unless `allow` passes. */

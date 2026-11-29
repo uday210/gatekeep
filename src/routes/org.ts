@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../audit.js';
 import { hashPassword } from '../auth/passwords.js';
-import type { SessionStore } from '../auth/sessions.js';
+import type { MfaDeps } from './mfa-pages.js';
 import { consumeToken, peekToken } from '../auth/tokens.js';
 import type { Db } from '../db/client.js';
 import { tenantAdmins, userCredentials, users } from '../db/schema.js';
@@ -13,16 +13,16 @@ type InviteBody = { password?: string; confirm?: string };
 
 /** Org login, invite acceptance, user dashboard and org admin console, mounted inside /t/:tenant. */
 export const orgRoutes =
-  (deps: { db: Db; sessions: SessionStore }): FastifyPluginAsync =>
+  (deps: MfaDeps): FastifyPluginAsync =>
   async (app) => {
-    const { db, sessions } = deps;
+    const { db } = deps;
     const area: AuthArea = {
       kind: 'org',
       tenant: async (req) => req.tenant,
       base: (t) => `/t/${t.slug}`,
       landing: (t) => `/t/${t.slug}/dashboard`,
     };
-    registerAuthPages(app, deps, area);
+    const { secondStep } = registerAuthPages(app, deps, area);
 
     const send = (req: FastifyRequest, reply: FastifyReply, title: string, nav: Raw, body: Raw) =>
       reply
@@ -45,7 +45,7 @@ export const orgRoutes =
         req,
         reply,
         req.tenant.name,
-        req.auth!.isOrgAdmin ? html`<a href="${base}/admin">Admin console</a>` : html``,
+        html`${req.auth!.isOrgAdmin ? html`<a href="${base}/admin">Admin console</a>` : ''}<a href="${base}/security">Security</a>`,
         html`<section class="card"><h2 style="margin-top:0;font-size:17px">Your apps</h2><p class="muted">No apps assigned yet.</p></section>`,
       );
     });
@@ -56,7 +56,7 @@ export const orgRoutes =
         req,
         reply,
         `${req.tenant.name} · Admin`,
-        html`<a href="${base}/dashboard">My apps</a>`,
+        html`<a href="${base}/dashboard">My apps</a><a href="${base}/security">Security</a>`,
         html`<section class="card"><p class="muted">Users, groups, applications and MFA policy arrive in the next steps.</p></section>`,
       );
     });
@@ -146,14 +146,21 @@ export const orgRoutes =
         });
         await audit(db, req, { event: 'user.invite.accepted', tenantId: t.id, actorUserId: user.id, targetType: 'user', targetId: user.id });
 
-        // TODO(phase1-step3): send through MFA enrollment when the org policy requires it.
-        await sessions.create(req, reply, t, user.id, ['pwd']);
         const [isAdmin] = await db
           .select({ r: tenantAdmins.role })
           .from(tenantAdmins)
           .where(and(eq(tenantAdmins.tenantId, t.id), eq(tenantAdmins.userId, user.id)))
           .limit(1);
-        return reply.redirect(isAdmin ? `/t/${t.slug}/admin` : `/t/${t.slug}/dashboard`, 303);
+        // Same path as a password login: straight in, or through MFA setup if policy requires it.
+        const to = await secondStep.afterPassword(
+          req,
+          reply,
+          t,
+          { ...user, status: 'active' },
+          { isOrgAdmin: Boolean(isAdmin), isSuperAdmin: false },
+          isAdmin ? `/t/${t.slug}/admin` : `/t/${t.slug}/dashboard`,
+        );
+        return reply.redirect(to, 303);
       },
     );
   };

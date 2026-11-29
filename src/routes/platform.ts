@@ -1,7 +1,7 @@
 import { and, asc, count, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../audit.js';
-import type { SessionStore } from '../auth/sessions.js';
+import type { MfaDeps } from './mfa-pages.js';
 import type { TenantSettings } from '../db/schema.js';
 import { tenantAdmins, tenants, users } from '../db/schema.js';
 import { sendInvite, type InviteDeps } from '../invites.js';
@@ -25,7 +25,7 @@ const fmtDate = (d: Date) => d.toISOString().slice(0, 10);
 
 /** Super admin console, mounted at /admin. */
 export const platformRoutes =
-  (deps: InviteDeps & { sessions: SessionStore }): FastifyPluginAsync =>
+  (deps: InviteDeps & MfaDeps): FastifyPluginAsync =>
   async (app) => {
     const { db } = deps;
     const loadSystemTenant = systemTenantLoader(db);
@@ -49,7 +49,7 @@ export const platformRoutes =
             subtitle: `Platform admin · ${req.auth!.user.email}`,
             csrf: reply.generateCsrf(),
             logoutAction: '/admin/logout',
-            nav: html`<a href="/admin">Organizations</a>`,
+            nav: html`<a href="/admin">Organizations</a><a href="/admin/security">Security</a>`,
             body,
           }),
         );

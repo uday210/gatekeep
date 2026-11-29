@@ -11,7 +11,13 @@ export type AuditEvent =
   | 'user.invite.accepted'
   | 'org.created'
   | 'org.suspended'
-  | 'org.activated';
+  | 'org.activated'
+  | 'mfa.enrolled'
+  | 'mfa.removed'
+  | 'mfa.challenge.success'
+  | 'mfa.challenge.failure'
+  | 'mfa.recovery_code.used'
+  | 'mfa.recovery_codes.regenerated';
 
 /** Best-effort audit write: never fails the request it describes. */
 export async function audit(
