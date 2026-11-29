@@ -3,11 +3,15 @@ import helmet from '@fastify/helmet';
 import cookie from '@fastify/cookie';
 import formbody from '@fastify/formbody';
 import rateLimit from '@fastify/rate-limit';
+import csrf from '@fastify/csrf-protection';
 import { sql } from 'drizzle-orm';
 import { loadConfig } from './config.js';
 import { createDb } from './db/client.js';
 import { tenantScope } from './tenancy.js';
 import { tenantInfoRoutes } from './routes/tenant-info.js';
+import { createSessionStore } from './auth/sessions.js';
+import { platformRoutes } from './routes/platform.js';
+import { orgRoutes } from './routes/org.js';
 
 export async function buildServer() {
   const cfg = loadConfig();
@@ -31,7 +35,13 @@ export async function buildServer() {
       },
     },
   });
+  const secureCookies = cfg.PUBLIC_URL.startsWith('https://');
   await app.register(cookie, { secret: cfg.COOKIE_SECRETS });
+  // CSRF secret lives in its own signed cookie; forms post it back as `_csrf`.
+  await app.register(csrf, {
+    cookieKey: secureCookies ? '__Host-gk_csrf' : 'gk_csrf',
+    cookieOpts: { signed: true, httpOnly: true, sameSite: 'strict', secure: secureCookies, path: '/' },
+  });
   await app.register(formbody);
   await app.register(rateLimit, { global: true, max: 300, timeWindow: '1 minute' });
 
@@ -52,7 +62,9 @@ export async function buildServer() {
     }
   });
 
-  await app.register(tenantScope(db, [tenantInfoRoutes(cfg)]), { prefix: '/t/:tenant' });
+  const sessions = createSessionStore(db, { secureCookies });
+  await app.register(platformRoutes({ db, sessions }), { prefix: '/admin' });
+  await app.register(tenantScope(db, [tenantInfoRoutes(cfg), orgRoutes({ db, sessions })]), { prefix: '/t/:tenant' });
 
   app.addHook('onClose', async () => {
     await pg.end({ timeout: 5 });

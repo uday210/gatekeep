@@ -16,6 +16,18 @@ declare module 'fastify' {
   }
 }
 
+/** Loads (and caches) the system tenant that holds super admins. Throws if the seed hasn't run. */
+export function systemTenantLoader(db: Db, ttlMs = 30_000) {
+  let cached: { at: number; tenant: Tenant } | null = null;
+  return async (): Promise<Tenant> => {
+    if (cached && Date.now() - cached.at < ttlMs) return cached.tenant;
+    const [row] = await db.select().from(tenants).where(eq(tenants.slug, SYSTEM_TENANT_SLUG)).limit(1);
+    if (!row?.isSystem) throw new Error('system tenant missing: run `npm run seed`');
+    cached = { at: Date.now(), tenant: row };
+    return row;
+  };
+}
+
 /** Small TTL cache so every request doesn't hit the DB for the tenant row. */
 function createTenantCache(db: Db, ttlMs = 30_000) {
   const cache = new Map<string, { at: number; tenant: Tenant | null }>();
