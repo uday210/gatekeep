@@ -1,10 +1,19 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { Kek } from '../crypto/kek.js';
 import type { Db } from '../db/client.js';
 import { applications, oidcClients, oidcPayloads } from '../db/schema.js';
 import { connectorById } from '../connectors.js';
 
-type Payload = Record<string, unknown> & { grantId?: string; userCode?: string; uid?: string; consumed?: number };
+const GRANT_BOUND = new Set([
+  'AccessToken',
+  'AuthorizationCode',
+  'RefreshToken',
+  'DeviceCode',
+  'BackchannelAuthenticationRequest',
+  'ClientCredentials',
+]);
+
+type Payload =Record<string, unknown> & { grantId?: string; userCode?: string; uid?: string; consumed?: number };
 
 /**
  * oidc-provider storage adapter backed by the `oidc_payloads` table, scoped to one tenant.
@@ -21,7 +30,9 @@ export function adapterFactory(db: Db, kek: Kek, tenantId: string) {
         model: this.model,
         id,
         payload,
-        grantId: payload.grantId ?? null,
+        // Only token-like models belong to a grant. Interaction/Session payloads also carry a grantId, and
+        // indexing them would let revokeByGrantId (e.g. on account-switch logout) delete an in-flight login.
+        grantId: GRANT_BOUND.has(this.model) ? (payload.grantId ?? null) : null,
         userCode: payload.userCode ?? null,
         uid: payload.uid ?? null,
         expiresAt,
@@ -74,7 +85,9 @@ export function adapterFactory(db: Db, kek: Kek, tenantId: string) {
     }
 
     async revokeByGrantId(grantId: string) {
-      await db.delete(oidcPayloads).where(and(eq(oidcPayloads.tenantId, tenantId), eq(oidcPayloads.grantId, grantId)));
+      await db
+        .delete(oidcPayloads)
+        .where(and(eq(oidcPayloads.tenantId, tenantId), eq(oidcPayloads.grantId, grantId), inArray(oidcPayloads.model, [...GRANT_BOUND])));
     }
   };
 }
