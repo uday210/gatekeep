@@ -188,18 +188,18 @@ Supabase notes:
 ### Phase 3: Salesforce over OIDC (1–2 days)
 Covered in detail in [§4.1](#41-oidc--salesforce-auth-provider).
 
-### Phase 4: SAML IdP (4–6 days)
-- [ ] Generate a self-signed X.509 cert per tenant (RSA-2048, SHA-256), stored in `signing_keys`
-- [ ] `GET /saml/:appId/metadata` returns IdP metadata XML (entityID, SSO URLs, signing cert)
-- [ ] `GET|POST /saml/:appId/sso`, **SP-initiated**:
+### Phase 4: SAML IdP ✅ done
+- [x] Generate a self-signed X.509 cert per tenant (RSA-2048, SHA-256), stored in `signing_keys`
+- [x] `GET /saml/:appId/metadata` returns IdP metadata XML (entityID, SSO URLs, signing cert)
+- [x] `GET|POST /saml/:appId/sso`, **SP-initiated**:
   parse the AuthnRequest → check the issuer and ACS URL against the stored config → make sure a user session exists → build a signed `<Response>`/`<Assertion>` → auto-submit an HTML form to the ACS URL with `RelayState`
-- [ ] `GET /saml/:appId/init`, **IdP-initiated** (used by the portal tiles)
-- [ ] NameID formats: emailAddress, unspecified, persistent. Attribute mappings from user fields
-- [ ] Assertion `NotBefore`/`NotOnOrAfter` (5 min), `AudienceRestriction`, `InResponseTo`, `SubjectConfirmationData.Recipient`
+- [x] `GET /saml/:appId/init`, **IdP-initiated** (used by the portal tiles)
+- [x] NameID formats: emailAddress, unspecified, persistent. Attribute mappings from user fields
+- [x] Assertion `NotBefore`/`NotOnOrAfter` (5 min), `AudienceRestriction`, `InResponseTo`, `SubjectConfirmationData.Recipient`
 - [ ] Single Logout (optional, later)
 - [ ] Test with Salesforce's **SAML Assertion Validator** and samltool.com decoders
 
-### Phase 5: Salesforce over SAML (1 day)
+### Phase 5: Salesforce over SAML ✅ connector built (Salesforce, Slack, Google Workspace, Zoom, AWS, Atlassian, GitHub, ServiceNow, Workday, Tableau, custom)
 Covered in detail in [§4.2](#42-saml--salesforce-single-sign-on-settings).
 
 ### Phase 6: Consoles and user dashboard (4–6 days)

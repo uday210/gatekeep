@@ -229,6 +229,9 @@ main.wrap>.card form.inline button[type=submit],main.wrap>.card .btn{width:auto}
 main.wrap::after{content:"Secured by Gatekeep";font-size:12.5px;color:var(--subtle);margin-top:16px}
 main.wrap{grid-template-rows:1fr auto}
 p.sub{color:var(--muted);margin:6px 0 20px}
+details.disclosure{margin:16px 0 4px;border:1px solid var(--border);border-radius:10px;padding:10px 14px;background:var(--surface-2,transparent)}
+details.disclosure>summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--accent)}
+details.disclosure[open]>summary{margin-bottom:8px}
 `;
 
 /** Progressive enhancement only: copy buttons and client-side catalog filtering. */
@@ -255,6 +258,9 @@ export const JS = `
     var f = e.target; var msg = f.getAttribute('data-confirm');
     if (msg && !window.confirm(msg)) e.preventDefault();
   });
+  // SAML HTTP-POST binding: send the response on to the service provider.
+  var auto = function(){ var f = document.querySelector('form[data-autosubmit]'); if (f) f.submit(); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', auto); else auto();
 })();
 `;
 

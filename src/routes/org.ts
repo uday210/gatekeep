@@ -13,6 +13,7 @@ import { guard, registerAuthPages, type AuthArea } from './auth-pages.js';
 import { registerOrgAdmin } from './org-admin.js';
 import { registerAppsAdmin } from './apps-admin.js';
 import { registerOidcInteractions } from '../oidc/routes.js';
+import { registerSamlRoutes } from '../saml/routes.js';
 import type { Oidc } from '../oidc/provider.js';
 import type { Kek } from '../crypto/kek.js';
 import { appsForUser } from '../apps.js';
@@ -35,6 +36,7 @@ export const orgRoutes =
     registerOrgAdmin(app, deps, area);
     registerAppsAdmin(app, deps, area);
     registerOidcInteractions(app, deps, area);
+    registerSamlRoutes(app, deps, area);
 
     const portal = (req: FastifyRequest, reply: FastifyReply, body: Raw) => {
       const base = area.base(req.tenant);
@@ -73,8 +75,9 @@ export const orgRoutes =
           : html`<div class="apps-grid">${apps.map((a) => {
               const c = connectorById(a.connector);
               const inner = html`${monogram(c.mono, c.color, 'lg')}<div class="a-name">${a.name}</div>`;
-              return a.initiateLoginUri
-                ? html`<a class="app-tile" href="${a.initiateLoginUri}" target="_blank" rel="noopener noreferrer">${inner}<div class="a-sub">Open ${icon('external', 13)}</div></a>`
+              const href = a.protocol === 'saml' ? `${area.base(req.tenant)}/saml/${a.id}/init` : a.initiateLoginUri;
+              return href
+                ? html`<a class="app-tile" href="${href}" target="_blank" rel="noopener noreferrer">${inner}<div class="a-sub">Open ${icon('external', 13)}</div></a>`
                 : html`<div class="app-tile" title="This app doesn't have a login URL yet; sign in from the app itself">${inner}<div class="a-sub">Open it from the app</div></div>`;
             })}</div>`}`,
       );
