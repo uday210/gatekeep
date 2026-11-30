@@ -35,7 +35,7 @@ export const orgRoutes =
       landing: (t) => `/t/${t.slug}/dashboard`,
     };
     // Logo / icon uploads: fields land on req.body (files as Buffers), so CSRF reads body._csrf as usual.
-    await app.register(multipart, { attachFieldsToBody: 'keyValues', limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 20, fieldSize: 8192 } });
+    await app.register(multipart, { attachFieldsToBody: 'keyValues', limits: { fileSize: 5 * 1024 * 1024, files: 3, fields: 60, fieldSize: 8192 } });
     const { secondStep } = registerAuthPages(app, deps, area);
     registerBranding(app, deps, area);
     registerOrgAdmin(app, deps, area);
@@ -70,11 +70,15 @@ export const orgRoutes =
     app.get('/dashboard', { preHandler: guard(area) }, async (req, reply) => {
       const apps = await appsForUser(db, req.tenant.id, req.auth!.user.id);
       const u = req.auth!.user;
-      const hello = u.givenName ? `Hi ${u.givenName}` : 'Your apps';
+      const br = req.tenant.branding ?? {};
+      // "{name}" becomes the first name; without one, drop it along with a leading comma/space ("Welcome back, {name}!" → "Welcome back!").
+      const hello = br.dashboardTitle
+        ? (u.givenName ? br.dashboardTitle.replace(/\{name\}/g, u.givenName) : br.dashboardTitle.replace(/,?\s*\{name\}/g, '')).trim() || 'Your apps'
+        : u.givenName ? `Hi ${u.givenName}` : 'Your apps';
       return portal(
         req,
         reply,
-        html`<div class="page-head"><div><h1>${hello}</h1><p>${apps.length ? 'Pick an app to sign in.' : 'Apps your administrator gives you will show up here.'}</p></div></div>
+        html`<div class="page-head"><div><h1>${hello}</h1><p>${br.dashboardMessage || (apps.length ? 'Pick an app to sign in.' : 'Apps your administrator gives you will show up here.')}</p></div></div>
         ${apps.length === 0
           ? html`<div class="card empty">${monogram('?', 'var(--subtle)', 'lg')}<h2>No apps yet</h2><p>Ask your administrator for access.</p></div>`
           : html`<div class="apps-grid">${apps.map((a) => {

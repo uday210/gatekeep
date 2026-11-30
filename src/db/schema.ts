@@ -45,7 +45,40 @@ export type MfaPolicy = {
   allowedFactors: Array<'totp' | 'email_otp' | 'sms_otp' | 'webauthn'>;
 };
 /** Org branding: logo (served from brand_assets), color, and sign-in page copy. */
-export type TenantBranding = { logoUrl?: string; primaryColor?: string; headline?: string; message?: string };
+export type TenantBranding = {
+  // images (served from brand_assets)
+  logoUrl?: string;
+  iconUrl?: string;
+  backgroundUrl?: string;
+  // colors
+  primaryColor?: string;
+  pageColor?: string;
+  gradientColor?: string;
+  cardColor?: string;
+  // look (see OPTIONS in src/branding/theme.ts)
+  bgStyle?: string;
+  layout?: string;
+  cardRadius?: string;
+  buttonRadius?: string;
+  shadow?: string;
+  logoSize?: string;
+  font?: string;
+  colorScheme?: string;
+  topBar?: string;
+  // text
+  headline?: string;
+  subheadline?: string;
+  buttonLabel?: string;
+  message?: string;
+  footerText?: string;
+  hideFooter?: boolean;
+  helpLabel?: string;
+  helpUrl?: string;
+  privacyUrl?: string;
+  termsUrl?: string;
+  dashboardTitle?: string;
+  dashboardMessage?: string;
+};
 
 export type TenantSettings = {
   mfa?: MfaPolicy;

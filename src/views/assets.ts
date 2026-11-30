@@ -1,20 +1,13 @@
 import { createHash } from 'node:crypto';
 
+/** Light / dark design tokens (also used to force a scheme for branded orgs). */
+export const LIGHT_TOKENS = `--bg:#f7f8fa;--surface:#fff;--surface-2:#f1f3f6;--text:#14161a;--muted:#5d6675;--subtle:#8a93a2;--border:#e3e6eb;--border-strong:#d0d5dd;--accent:#4c5fd5;--accent-hover:#3f51c4;--accent-soft:#eef0fd;--accent-text:#fff;--ok:#1f7a4d;--ok-soft:#e8f6ee;--warn:#a15c00;--warn-soft:#fff5e6;--danger:#c4321c;--danger-soft:#fdeeec;--top:#101217;--top-text:#e9ebf0;--top-muted:#9aa2b1;--shadow:0 1px 2px rgba(16,18,23,.06),0 1px 3px rgba(16,18,23,.05);--shadow-lg:0 8px 24px rgba(16,18,23,.10);--radius:12px;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;`;
+export const DARK_TOKENS = `--bg:#0e1014;--surface:#161920;--surface-2:#1d2129;--text:#e7e9ee;--muted:#a2aab8;--subtle:#7d8696;--border:#272c35;--border-strong:#343a45;--accent:#7b8cff;--accent-hover:#93a1ff;--accent-soft:#1f2440;--accent-text:#0e1014;--ok:#5fd39a;--ok-soft:#12291e;--warn:#f0b45a;--warn-soft:#2b2112;--danger:#ff8a78;--danger-soft:#2e1714;--top:#08090c;--shadow:none;--shadow-lg:0 8px 24px rgba(0,0,0,.4);`;
+
 /** Gatekeep design system. Served as /assets/gk.css (external so CSP can stay strict). */
 export const CSS = `
-:root{
-  --bg:#f7f8fa;--surface:#fff;--surface-2:#f1f3f6;--text:#14161a;--muted:#5d6675;--subtle:#8a93a2;
-  --border:#e3e6eb;--border-strong:#d0d5dd;--accent:#4c5fd5;--accent-hover:#3f51c4;--accent-soft:#eef0fd;--accent-text:#fff;
-  --ok:#1f7a4d;--ok-soft:#e8f6ee;--warn:#a15c00;--warn-soft:#fff5e6;--danger:#c4321c;--danger-soft:#fdeeec;
-  --top:#101217;--top-text:#e9ebf0;--top-muted:#9aa2b1;--shadow:0 1px 2px rgba(16,18,23,.06),0 1px 3px rgba(16,18,23,.05);
-  --shadow-lg:0 8px 24px rgba(16,18,23,.10);--radius:12px;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-}
-@media (prefers-color-scheme:dark){:root{
-  --bg:#0e1014;--surface:#161920;--surface-2:#1d2129;--text:#e7e9ee;--muted:#a2aab8;--subtle:#7d8696;
-  --border:#272c35;--border-strong:#343a45;--accent:#7b8cff;--accent-hover:#93a1ff;--accent-soft:#1f2440;--accent-text:#0e1014;
-  --ok:#5fd39a;--ok-soft:#12291e;--warn:#f0b45a;--warn-soft:#2b2112;--danger:#ff8a78;--danger-soft:#2e1714;
-  --top:#08090c;--shadow:none;--shadow-lg:0 8px 24px rgba(0,0,0,.4);
-}}
+:root{${LIGHT_TOKENS}}
+@media (prefers-color-scheme:dark){:root{${DARK_TOKENS}}}
 *{box-sizing:border-box}
 html,body{margin:0}
 body{font:15px/1.55 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
@@ -286,6 +279,32 @@ img.app-icon.lg{width:56px;height:56px;border-radius:14px}
 .bp-btn{margin-top:12px;background:var(--accent);color:var(--accent-text);border-radius:8px;padding:8px;font-weight:600;font-size:14px}
 .bp-msg,.brand-msg{color:var(--muted);font-size:13px;margin:16px 0 0;text-align:center;white-space:pre-line}
 .file-err{width:100%;margin:8px 0 0}
+.brand-layout{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:20px;align-items:start}
+.brand-side{position:sticky;top:16px}
+@media (max-width:1100px){.brand-layout{grid-template-columns:minmax(0,1fr)}.brand-side{position:static;order:-1}}
+.brand-form .card{margin-bottom:16px}
+.grid.tight{gap:4px 16px}
+.preset-row{display:flex;flex-wrap:wrap;gap:10px}
+.preset{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:8px 12px 8px 8px;display:inline-flex;align-items:center;gap:10px;font-weight:600;font-size:13px}
+.preset:hover{border-color:var(--accent);background:var(--surface)}
+.preset.active{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.preset .sw{width:44px;height:32px;border-radius:8px;display:grid;place-items:center;border:1px solid rgba(0,0,0,.08)}
+.preset .sw i{width:22px;height:18px;border-radius:4px;display:grid;place-items:end center;padding-bottom:3px}
+.preset .sw b{width:14px;height:4px;border-radius:2px}
+.logo-preview.square{width:48px;height:48px;object-fit:contain}
+.lp{border:1px solid var(--border);border-radius:16px;padding:28px 20px 14px;display:grid;justify-items:center;gap:12px;min-height:440px;align-content:center;transition:background .2s}
+.lp-card{width:100%;max-width:280px;background:#fff;border:1px solid rgba(0,0,0,.06);padding:22px 20px;text-align:left;transition:all .2s}
+.lp-logo{display:block;height:40px;max-width:160px;object-fit:contain;margin:0 auto 12px}
+.lp-h{font-weight:700;font-size:17px;text-align:center}
+.lp-sub{font-size:12.5px;text-align:center;margin:2px 0 10px}
+.lp-label{font-size:11.5px;font-weight:600;margin-top:8px}
+.lp-input{height:30px;border:1px solid #e3e6eb;border-radius:7px;margin-top:4px}
+.lp-btn{margin-top:14px;padding:8px;text-align:center;font-weight:600;font-size:13.5px}
+.lp-msg{font-size:12px;text-align:center;margin-top:12px;white-space:pre-line}
+.lp-links{font-size:12px;text-align:center;margin-top:8px;font-weight:600}
+.lp-foot{font-size:11.5px}
+.save-bar{position:sticky;bottom:0;z-index:5;display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(6px);border-top:1px solid var(--border);padding:14px 0;margin-top:8px}
+nav.brand-links{display:flex;justify-content:center;gap:16px;flex-wrap:wrap;margin-top:12px;font-size:13px;font-weight:600}
 .card.share{border-color:color-mix(in srgb,var(--accent) 30%,var(--border))}
 details.disclosure{margin:16px 0 4px;border:1px solid var(--border);border-radius:10px;padding:10px 14px;background:var(--surface-2,transparent)}
 details.disclosure>summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--accent)}
@@ -351,6 +370,62 @@ export const JS = `
       inp.parentNode.appendChild(note);
     }
   });
+  // Branding page: presets, hex labels and a live preview of the sign-in page.
+  var bf = document.querySelector('form[data-brand-form]');
+  var LP = document.querySelector('[data-lp]');
+  if (bf && LP) {
+    var val = function(n){ var el = bf.elements[n]; if (!el) return ''; return el.type === 'checkbox' ? el.checked : el.value; };
+    var lum = function(h){ if (!/^#[0-9a-f]{6}$/i.test(h)) return 1; return [1,3,5].map(function(i){ var c = parseInt(h.slice(i,i+2),16)/255; return c <= 0.03928 ? c/12.92 : Math.pow((c+0.055)/1.055, 2.4); }).reduce(function(a,c,i){ return a + c*[0.2126,0.7152,0.0722][i]; }, 0); };
+    var fonts = {}; try { fonts = JSON.parse(LP.getAttribute('data-fonts') || '{}'); } catch (e) {}
+    var imgs = { logo: LP.getAttribute('data-logo') || '', background: LP.getAttribute('data-bg') || '' };
+    var R = { none:'0', small:'8px', medium:'16px', large:'28px' }, BR = { square:'2px', rounded:'8px', pill:'999px' };
+    var SH = { none:'none', soft:'0 8px 24px rgba(16,18,23,.12)', strong:'0 24px 64px rgba(0,0,0,.3)' }, LS = { sm:['24px','110px'], md:['40px','160px'], lg:['58px','210px'] };
+    var $ = function(sel){ return LP.querySelector(sel); };
+    var render = function(){
+      var p = val('primaryColor'), page = val('pageColor'), grad = val('gradientColor'), card = val('cardColor'), st = val('bgStyle');
+      LP.style.background = st === 'solid' ? page : st === 'gradient' ? 'linear-gradient(135deg,' + page + ',' + grad + ')'
+        : st === 'image' && imgs.background ? page + ' url("' + imgs.background + '") center/cover no-repeat'
+        : 'radial-gradient(500px 260px at 50% -10%,' + p + '22,transparent),#f7f8fa';
+      LP.style.justifyItems = { center:'center', left:'start', right:'end' }[val('layout')] || 'center';
+      var dark = lum(card) < 0.35, C = $('.lp-card');
+      C.style.background = card; C.style.color = dark ? '#eef0f4' : '#14161a';
+      C.style.borderRadius = R[val('cardRadius')] || '16px'; C.style.boxShadow = SH[val('shadow')] || SH.soft;
+      C.style.fontFamily = fonts[val('font')] || '';
+      LP.querySelectorAll('.lp-input').forEach(function(i){ i.style.background = dark ? 'rgba(255,255,255,.07)' : '#fff'; i.style.borderColor = dark ? 'rgba(255,255,255,.18)' : '#e3e6eb'; });
+      LP.querySelectorAll('.lp-sub,.lp-msg,.lp-label').forEach(function(i){ i.style.color = dark ? '#b4bbc8' : '#5d6675'; });
+      var b = $('.lp-btn'); b.style.background = p; b.style.color = lum(p) > 0.45 ? '#111418' : '#fff'; b.style.borderRadius = BR[val('buttonRadius')] || '8px';
+      b.textContent = val('buttonLabel') || 'Sign in';
+      var l = $('.lp-logo'), sz = LS[val('logoSize')] || LS.md; l.src = imgs.logo || '/assets/logo.svg'; l.style.height = sz[0]; l.style.maxWidth = sz[1];
+      $('.lp-h').textContent = val('headline') || 'Sign in';
+      $('.lp-sub').textContent = val('subheadline') || LP.getAttribute('data-org');
+      var m = $('.lp-msg'); m.textContent = val('message'); m.style.display = val('message') ? '' : 'none';
+      var links = [];
+      if (val('helpUrl')) links.push(val('helpLabel') || 'Need help?'); if (val('privacyUrl')) links.push('Privacy'); if (val('termsUrl')) links.push('Terms');
+      var lk = $('.lp-links'); lk.textContent = links.join('  ·  '); lk.style.color = p; lk.style.display = links.length ? '' : 'none';
+      var f = $('.lp-foot'); f.textContent = val('hideFooter') ? '' : (val('footerText') || 'Secured by Gatekeep');
+      var bgDark = st === 'image' ? true : st === 'soft' ? false : lum(page) < 0.35; f.style.color = bgDark ? 'rgba(255,255,255,.8)' : 'rgba(20,22,26,.55)';
+      bf.querySelectorAll('[data-hex-for]').forEach(function(c){ c.textContent = val(c.getAttribute('data-hex-for')); });
+    };
+    bf.addEventListener('input', render);
+    bf.addEventListener('change', function(e){
+      var t = e.target, k = t.getAttribute && t.getAttribute('data-preview-img');
+      if (k && t.files && t.files[0] && (k === 'logo' || k === 'background')) {
+        var r = new FileReader(); r.onload = function(){ imgs[k] = r.result; render(); }; r.readAsDataURL(t.files[0]);
+      }
+      if (t.name === 'remove_logo') { imgs.logo = t.checked ? '' : (LP.getAttribute('data-logo') || ''); }
+      if (t.name === 'remove_background') { imgs.background = t.checked ? '' : (LP.getAttribute('data-bg') || ''); }
+      render();
+    });
+    document.addEventListener('click', function(e){
+      var b = e.target.closest('[data-preset]'); if (!b) return;
+      var v = {}; try { v = JSON.parse(b.getAttribute('data-preset')); } catch (x) {}
+      Object.keys(v).forEach(function(k){ if (bf.elements[k]) bf.elements[k].value = v[k]; });
+      if (v.bgStyle === 'image' && !imgs.background) bf.elements.bgStyle.value = 'soft';
+      document.querySelectorAll('[data-preset]').forEach(function(x){ x.classList.toggle('active', x === b); });
+      render();
+    });
+    render();
+  }
   // SAML HTTP-POST binding: send the response on to the service provider.
   var auto = function(){ var f = document.querySelector('form[data-autosubmit]'); if (f) f.submit(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', auto); else auto();

@@ -37,11 +37,12 @@ function safeNext(next: string | undefined, base: string): string | null {
 function loginPage(tenant: Tenant, area: AuthArea, opts: { csrf: string; next?: string; error?: string; email?: string }) {
   const base = area.base(tenant);
   const title = area.kind === 'platform' ? 'Platform admin' : tenant.name;
+  const br = (area.kind === 'org' && tenant.branding) || {};
   return page(
     `Sign in · ${title}`,
     html`<main class="wrap"><div class="card">
-      <h1>${(area.kind === 'org' && tenant.branding?.headline) || 'Sign in'}</h1>
-      <p class="sub">${title}</p>
+      <h1>${br.headline || 'Sign in'}</h1>
+      <p class="sub">${br.subheadline || title}</p>
       ${opts.error ? html`<div class="err" role="alert">${opts.error}</div>` : ''}
       <form method="post" action="${base}/login" autocomplete="on">
         <input type="hidden" name="_csrf" value="${opts.csrf}">
@@ -50,9 +51,12 @@ function loginPage(tenant: Tenant, area: AuthArea, opts: { csrf: string; next?: 
         <input id="email" name="email" type="email" autocomplete="username" required value="${opts.email ?? ''}" ${opts.email ? '' : 'autofocus'}>
         <label for="password">Password</label>
         <input id="password" name="password" type="password" autocomplete="current-password" required ${opts.email ? 'autofocus' : ''}>
-        <button type="submit">Sign in</button>
+        <button type="submit">${br.buttonLabel || 'Sign in'}</button>
       </form>
-      ${area.kind === 'org' && tenant.branding?.message ? html`<p class="brand-msg">${tenant.branding.message}</p>` : ''}
+      ${br.message ? html`<p class="brand-msg">${br.message}</p>` : ''}
+      ${br.helpUrl || br.privacyUrl || br.termsUrl
+        ? html`<nav class="brand-links">${br.helpUrl ? html`<a href="${br.helpUrl}" rel="noopener">${br.helpLabel || 'Need help?'}</a>` : ''}${br.privacyUrl ? html`<a href="${br.privacyUrl}" rel="noopener">Privacy</a>` : ''}${br.termsUrl ? html`<a href="${br.termsUrl}" rel="noopener">Terms</a>` : ''}</nav>`
+        : ''}
     </div></main>`,
   );
 }
