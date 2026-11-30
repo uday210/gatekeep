@@ -124,7 +124,7 @@ export function copyable(value: string, opts: { block?: boolean } = {}): Raw {
 
 /** Brand-coloured monogram tile (connectors and apps). */
 export function monogram(text: string, color: string, size: 'md' | 'lg' = 'md'): Raw {
-  return html`<span class="mono-tile ${size === 'lg' ? 'lg' : ''}" style="background:${color}">${text}</span>`;
+  return html`<span class="mono-tile ${size === 'lg' ? 'lg' : ''}" style="--c:${color}">${text}</span>`;
 }
 
 export function page(title: string, body: Raw): string {

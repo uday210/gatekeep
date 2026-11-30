@@ -45,6 +45,6 @@ export function icon(name: IconName, size = 18): Raw {
 /** Gatekeep logo mark: a keyhole inside a shield. */
 export function logo(size = 26): Raw {
   return raw(
-    `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2l11 4v8.5C27 22 22.4 27.6 16 30 9.6 27.6 5 22 5 14.5V6l11-4z" fill="#7b8cff"/><path d="M16 2l11 4v8.5C27 22 22.4 27.6 16 30z" fill="#5b6ee8"/><circle cx="16" cy="13" r="3.4" fill="#101217"/><path d="M14.6 15.5h2.8l1 6.5h-4.8z" fill="#101217"/></svg>`,
+    `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2l11 4v8.5C27 22 22.4 27.6 16 30 9.6 27.6 5 22 5 14.5V6l11-4z" fill="#3b7be0"/><path d="M16 2l11 4v8.5C27 22 22.4 27.6 16 30z" fill="#1f5fc8"/><circle cx="16" cy="13" r="3.4" fill="#ffffff"/><path d="M14.6 15.5h2.8l1 6.5h-4.8z" fill="#ffffff"/></svg>`,
   );
 }

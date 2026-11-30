@@ -11,12 +11,12 @@ export const OPTIONS = {
   logoSize: ['md', 'sm', 'lg'],
   font: ['system', 'humanist', 'geometric', 'serif', 'rounded', 'mono'],
   colorScheme: ['auto', 'light', 'dark'],
-  topBar: ['dark', 'brand', 'light'],
+  topBar: ['light', 'dark', 'brand'],
 } as const;
 export type OptionKey = keyof typeof OPTIONS;
 
 export const LABELS: { [K in OptionKey]: Record<(typeof OPTIONS)[K][number], string> } = {
-  bgStyle: { soft: 'Soft glow (brand tint)', solid: 'Solid color', gradient: 'Gradient', image: 'Image' },
+  bgStyle: { soft: 'Plain (default)', solid: 'Solid color', gradient: 'Gradient', image: 'Image' },
   layout: { center: 'Centered', left: 'Left', right: 'Right' },
   cardRadius: { medium: 'Rounded', none: 'Sharp', small: 'Slightly rounded', large: 'Very rounded' },
   buttonRadius: { rounded: 'Rounded', square: 'Square', pill: 'Pill' },
@@ -24,10 +24,10 @@ export const LABELS: { [K in OptionKey]: Record<(typeof OPTIONS)[K][number], str
   logoSize: { md: 'Medium', sm: 'Small', lg: 'Large' },
   font: { system: 'System (Inter)', humanist: 'Humanist sans', geometric: 'Geometric sans', serif: 'Serif', rounded: 'Rounded', mono: 'Monospace' },
   colorScheme: { auto: 'Follow the device', light: 'Always light', dark: 'Always dark' },
-  topBar: { dark: 'Dark', brand: 'Brand color', light: 'Light' },
+  topBar: { light: 'Light (default)', dark: 'Dark', brand: 'Brand color' },
 };
 
-export const DEFAULT_COLORS = { primaryColor: '#4c5fd5', pageColor: '#f7f8fa', gradientColor: '#e0e7ff', cardColor: '#ffffff' } as const;
+export const DEFAULT_COLORS = { primaryColor: '#1f5fc8', pageColor: '#f4f5f7', gradientColor: '#dbe7fb', cardColor: '#ffffff' } as const;
 export type ColorKey = keyof typeof DEFAULT_COLORS;
 
 export const TEXT_LIMITS = {
@@ -52,19 +52,19 @@ export const FONT_STACKS: Record<(typeof OPTIONS)['font'][number], string> = {
   rounded: 'ui-rounded,"SF Pro Rounded","Hiragino Maru Gothic ProN",Quicksand,Comfortaa,"Arial Rounded MT Bold",Calibri,sans-serif',
   mono: 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
 };
-const CARD_RADIUS = { none: '0', small: '8px', medium: '16px', large: '28px' };
+const CARD_RADIUS = { none: '0', small: '4px', medium: '8px', large: '20px' };
 const BUTTON_RADIUS = { square: '2px', rounded: '8px', pill: '999px' };
 const SHADOW = { none: 'none', soft: 'var(--shadow-lg)', strong: '0 24px 64px rgba(0,0,0,.28)' };
 const LOGO = { sm: ['32px', '140px'], md: ['56px', '220px'], lg: ['84px', '300px'] };
 
 /** One-click themes; applied in the browser by filling the form. */
 export const PRESETS: { name: string; values: Partial<Record<string, string>> }[] = [
-  { name: 'Gatekeep', values: { primaryColor: '#4c5fd5', bgStyle: 'soft', pageColor: '#f7f8fa', gradientColor: '#e0e7ff', cardColor: '#ffffff', cardRadius: 'medium', buttonRadius: 'rounded', shadow: 'soft', font: 'system', layout: 'center', colorScheme: 'auto', topBar: 'dark' } },
-  { name: 'Midnight', values: { primaryColor: '#8b5cf6', bgStyle: 'gradient', pageColor: '#0b1020', gradientColor: '#312e81', cardColor: '#111827', cardRadius: 'large', buttonRadius: 'pill', shadow: 'strong', font: 'geometric', layout: 'center', colorScheme: 'dark', topBar: 'dark' } },
+  { name: 'Gatekeep', values: { primaryColor: '#1f5fc8', bgStyle: 'soft', pageColor: '#f4f5f7', gradientColor: '#dbe7fb', cardColor: '#ffffff', cardRadius: 'medium', buttonRadius: 'rounded', shadow: 'soft', font: 'system', layout: 'center', colorScheme: 'auto', topBar: 'light' } },
+  { name: 'Midnight', values: { primaryColor: '#8b5cf6', bgStyle: 'gradient', pageColor: '#0b1020', gradientColor: '#312e81', cardColor: '#111827', cardRadius: 'large', buttonRadius: 'pill', shadow: 'strong', font: 'geometric', layout: 'center', colorScheme: 'dark', topBar: 'light' } },
   { name: 'Ocean', values: { primaryColor: '#0284c7', bgStyle: 'gradient', pageColor: '#e0f2fe', gradientColor: '#a5f3fc', cardColor: '#ffffff', cardRadius: 'large', buttonRadius: 'rounded', shadow: 'soft', font: 'system', layout: 'center', colorScheme: 'light', topBar: 'brand' } },
-  { name: 'Forest', values: { primaryColor: '#15803d', bgStyle: 'solid', pageColor: '#ecfdf3', gradientColor: '#bbf7d0', cardColor: '#ffffff', cardRadius: 'small', buttonRadius: 'square', shadow: 'soft', font: 'humanist', layout: 'center', colorScheme: 'light', topBar: 'dark' } },
+  { name: 'Forest', values: { primaryColor: '#15803d', bgStyle: 'solid', pageColor: '#ecfdf3', gradientColor: '#bbf7d0', cardColor: '#ffffff', cardRadius: 'small', buttonRadius: 'square', shadow: 'soft', font: 'humanist', layout: 'center', colorScheme: 'light', topBar: 'light' } },
   { name: 'Sunset', values: { primaryColor: '#e11d48', bgStyle: 'gradient', pageColor: '#fff1f2', gradientColor: '#fed7aa', cardColor: '#ffffff', cardRadius: 'large', buttonRadius: 'pill', shadow: 'strong', font: 'geometric', layout: 'center', colorScheme: 'light', topBar: 'brand' } },
-  { name: 'Corporate', values: { primaryColor: '#1e3a8a', bgStyle: 'solid', pageColor: '#eef2f7', gradientColor: '#dbeafe', cardColor: '#ffffff', cardRadius: 'small', buttonRadius: 'square', shadow: 'none', font: 'humanist', layout: 'left', colorScheme: 'light', topBar: 'light' } },
+  { name: 'Corporate', values: { primaryColor: '#1e3a8a', bgStyle: 'solid', pageColor: '#eef2f7', gradientColor: '#dbeafe', cardColor: '#ffffff', cardRadius: 'small', buttonRadius: 'square', shadow: 'none', font: 'humanist', layout: 'left', colorScheme: 'light', topBar: 'dark' } },
   { name: 'Minimal', values: { primaryColor: '#111827', bgStyle: 'solid', pageColor: '#ffffff', gradientColor: '#f3f4f6', cardColor: '#ffffff', cardRadius: 'none', buttonRadius: 'square', shadow: 'none', font: 'system', layout: 'center', colorScheme: 'light', topBar: 'light' } },
 ];
 
@@ -117,8 +117,8 @@ export function brandHead(b: TenantBranding | null | undefined): string {
   if (btn !== 'rounded') css.push(`button,.btn,.bp-btn{border-radius:${BUTTON_RADIUS[btn]}}`);
 
   const top = opt(b, 'topBar');
-  if (top === 'brand') css.push(`.gk-top{background:var(--accent);--top-text:var(--accent-text);--top-muted:color-mix(in srgb,var(--accent-text) 70%,transparent)}.gk-top .gk-org-tag{background:rgba(0,0,0,.18);color:var(--accent-text)}`);
-  if (top === 'light') css.push(`.gk-top{background:var(--surface);--top-text:var(--text);--top-muted:var(--muted);border-bottom:1px solid var(--border)}.gk-top .gk-org-tag{background:var(--accent-soft);color:var(--accent)}`);
+  if (top === 'brand') css.push(`.gk-top{background:var(--accent);--top-text:var(--accent-text);--top-muted:color-mix(in srgb,var(--accent-text) 70%,transparent)}.gk-top .gk-org-tag{color:var(--top-muted)}.gk-top .gk-sep{background:rgba(255,255,255,.25)}.gk-top .gk-avatar{background:rgba(255,255,255,.15);color:var(--accent-text);border-color:rgba(255,255,255,.3)}`);
+  if (top === 'dark') css.push(`.gk-top{background:#14171c;--top-text:#e9ebef;--top-muted:#a3aab5;border-bottom-color:#14171c}.gk-top .gk-sep{background:#2c313a}.gk-top .gk-org-mark,.gk-top .gk-avatar{background:#22262d;color:#e9ebef;border-color:#363b44}`);
 
   // Sign-in page background.
   const bg = opt(b, 'bgStyle');

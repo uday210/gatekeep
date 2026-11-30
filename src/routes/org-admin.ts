@@ -75,41 +75,40 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
       .from(sql`(select 1) as x`);
     const s0 = stats ?? { users: 0, invited: 0, apps: 0, assignments: 0, sso7d: 0, mfaUsers: 0 };
     const mode = t.settings.mfa?.mode ?? 'optional';
-    const nextStep = (ico: IconName, title: string, text: string, done: boolean, href: string, cta: string) =>
-      html`<div class="step"><span class="ico">${icon(ico, 22)}</span><div style="flex:1">
-        <h3>${title}</h3><p>${text}</p>
-        ${done ? html`<span class="done">${icon('check', 16)} Done</span> <a href="${href}" style="margin-left:12px;font-size:14px">${cta}</a>` : html`<a class="btn secondary sm" href="${href}">${cta}</a>`}
-      </div></div>`;
-    const art = [['SF', '#00A1E0'], ['Gf', '#F46800'], ['Sl', '#4A154B'], ['Z', '#0B5CFF'], ['GH', '#24292F'], ['aws', '#232F3E'], ['G', '#1a73e8'], ['At', '#0052CC']];
+    const setupRow = (ico: IconName, title: string, text: string, done: boolean, href: string, cta: string) =>
+      html`<li class="${done ? 'done' : ''}"><span class="ico">${icon(done ? 'check' : ico, 16)}</span>
+        <div class="txt"><strong>${title}</strong><span>${text}</span></div>
+        ${done ? html`<a href="${href}" class="link-sm">${cta}</a>` : html`<a class="btn secondary sm" href="${href}">${cta}</a>`}</li>`;
+    const steps = [
+      setupRow('apps', 'Add an application', 'Salesforce, Slack, GitHub and 25+ other integrations, or your own app.', s0.apps > 0, `${base}/admin/apps/new`, s0.apps > 0 ? 'Add another' : 'Create application'),
+      setupRow('users', 'Invite your team', 'People set their own password from an email link.', s0.users > 1, `${base}/admin/users`, s0.users > 1 ? 'Manage users' : 'Invite users'),
+      setupRow('logIn', 'Give people access', 'Assign users or groups to apps; their tiles appear on the dashboard.', s0.assignments > 0, `${base}/admin/apps`, s0.assignments > 0 ? 'Review' : 'Assign access'),
+      setupRow('palette', 'Brand the sign-in page', 'Logo, colors and text people will recognize.', Boolean(t.branding && Object.keys(t.branding).length), `${base}/admin/branding`, t.branding && Object.keys(t.branding).length ? 'Edit' : 'Customize'),
+      setupRow('shield', 'Require two-step verification', 'Every account protected by an authenticator app.', mode === 'required', `${base}/admin/security`, mode === 'required' ? 'Review' : 'Set policy'),
+    ];
+    const doneCount = [s0.apps > 0, s0.users > 1, s0.assignments > 0, Boolean(t.branding && Object.keys(t.branding).length), mode === 'required'].filter(Boolean).length;
     return send(
       req,
       reply,
-      'Home',
-      html`<div class="page-head"><div><h1>Welcome, ${req.auth!.user.givenName ?? 'admin'}</h1><p>Here's how ${t.name} is set up.</p></div></div>
-      <div class="card share"><div class="row" style="margin:0;flex-wrap:wrap;gap:12px"><div><strong>${icon('globe', 16)} Your organization's sign-in link</strong>
-          <div class="hint" style="margin:0">Share it with your users: they sign in here and see their apps.</div></div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${copyable(`${deps.cfg.PUBLIC_URL}/t/${t.slug}/login`)}
-          <a class="btn secondary sm" href="${base}/admin/branding">${icon('palette', 16)} Customize</a></div></div></div>
-      <div class="grid grid-4" style="margin-bottom:24px">
-        <div class="stat"><div class="n">${s0.users}</div><div class="l">Users${s0.invited ? ` · ${s0.invited} invited` : ''}</div></div>
-        <div class="stat"><div class="n">${s0.apps}</div><div class="l">Applications</div></div>
-        <div class="stat"><div class="n">${s0.sso7d}</div><div class="l">App sign-ins, last 7 days</div></div>
-        <div class="stat"><div class="n">${s0.mfaUsers}</div><div class="l">Users with two-step verification</div></div>
+      'Overview',
+      html`<div class="page-head"><div><h1>Overview</h1><p>${t.name}</p></div>
+        <a class="btn" href="${base}/admin/apps/new">${icon('plus', 16)} Create application</a></div>
+      <div class="card stats-row">
+        <a href="${base}/admin/users"><span class="n">${s0.users}</span><span class="l">Users${s0.invited ? ` · ${s0.invited} invited` : ''}</span></a>
+        <a href="${base}/admin/apps"><span class="n">${s0.apps}</span><span class="l">Applications</span></a>
+        <a href="${base}/admin/activity"><span class="n">${s0.sso7d}</span><span class="l">App sign-ins (7 days)</span></a>
+        <a href="${base}/admin/security"><span class="n">${s0.mfaUsers}</span><span class="l">Users with MFA</span></a>
       </div>
-      <div class="hero"><div><h2>${s0.apps > 0 ? 'Connect another app' : 'Connect your first app'}</h2>
-          <p>Use a prebuilt integration like Salesforce, or connect any app that speaks OpenID Connect, with a step-by-step quickstart.</p>
-          <div class="actions"><a class="btn" href="${base}/admin/apps/new">${icon('plus', 16)} Create application</a>
-            <a class="btn secondary" href="${base}/admin/apps">View applications</a></div></div>
-        <div class="hero-art" aria-hidden="true">${art.map(([m, c]) => html`<span style="background:${c!}">${m!}</span>`)}</div></div>
-      <div class="section-title">Next steps</div>
-      <div class="grid grid-2">
-        ${nextStep('apps', 'Add an application', 'Connect Salesforce, Slack, GitHub and 25+ other apps, or your own.', s0.apps > 0, `${base}/admin/apps/new`, s0.apps > 0 ? 'Add another' : 'Create application')}
-        ${nextStep('users', 'Invite your team', 'Invited people set their own password from an email link.', s0.users > 1, `${base}/admin/users`, s0.users > 1 ? 'Manage users' : 'Invite users')}
-        ${nextStep('logIn', 'Give people access', 'Assign users to apps so the apps appear on their dashboard.', s0.assignments > 0, `${base}/admin/apps`, 'Assign users')}
-        ${nextStep('palette', 'Brand your sign-in page', 'Add your logo and color so people recognize the page.', Boolean(t.branding?.logoUrl || t.branding?.primaryColor), `${base}/admin/branding`, t.branding?.logoUrl || t.branding?.primaryColor ? 'Edit branding' : 'Add branding')}
-        ${nextStep('shield', 'Require two-step verification', 'Protect every account with an authenticator app.', mode === 'required', `${base}/admin/security`, mode === 'required' ? 'Review policy' : 'Set policy')}
+      <div class="card">
+        <div class="card-head"><div><h2>Sign-in link</h2><p class="muted" style="margin:0">Share it with your users. They sign in here and see their apps.</p></div>
+          <a class="btn secondary sm" href="${base}/admin/branding">${icon('palette', 16)} Customize page</a></div>
+        ${copyable(`${deps.cfg.PUBLIC_URL}/t/${t.slug}/login`)}
       </div>
-`,
+      <div class="card">
+        <div class="card-head"><div><h2>Set up your organization</h2><p class="muted" style="margin:0">${doneCount} of 5 complete</p></div>
+          <div class="progress" aria-hidden="true"><span style="width:${doneCount * 20}%"></span></div></div>
+        <ul class="setup-list">${steps}</ul>
+      </div>`,
       200,
       'home',
     );
