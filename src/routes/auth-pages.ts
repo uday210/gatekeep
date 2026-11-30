@@ -1,3 +1,4 @@
+import { safeNext } from './next.js';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../audit.js';
@@ -29,10 +30,6 @@ type LoginBody = { email?: string; password?: string; next?: string };
 const GENERIC_ERROR = 'Incorrect email or password.';
 
 /** Only allow redirects back into this same area: blocks open redirects like `//evil.com` or `/\evil.com`. */
-function safeNext(next: string | undefined, base: string): string | null {
-  if (!next || !next.startsWith('/') || next.startsWith('//') || next.includes('\\')) return null;
-  return next === base || next.startsWith(`${base}/`) || next.startsWith(`${base}?`) ? next : null;
-}
 
 function loginPage(tenant: Tenant, area: AuthArea, opts: { csrf: string; next?: string; error?: string; email?: string; notice?: string }) {
   const base = area.base(tenant);

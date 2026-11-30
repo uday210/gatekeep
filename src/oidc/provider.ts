@@ -10,6 +10,7 @@ import { users } from '../db/schema.js';
 import type { Tenant } from '../tenancy.js';
 import { escape, html, page, raw } from '../views/html.js';
 import { adapterFactory } from './adapter.js';
+import { isAssigned } from '../apps.js';
 import { effectiveFederationId } from '../users.js';
 import { loadOidcSigningKeys } from './keys.js';
 
@@ -47,6 +48,10 @@ export function createOidc(deps: OidcDeps) {
       new Check('gatekeep_session', 'A Gatekeep session for this user is required', async (ctx: KoaContextWithOIDC) => {
         const auth = await sessions.loadFromCookieHeader(ctx.req.headers.cookie, tenantRef.current);
         if (!auth || (auth.mfaRequired && !auth.mfaDone) || auth.user.id !== ctx.oidc.session?.accountId) return Check.REQUEST_PROMPT;
+        // Silent SSO must still respect per-app rules: send the browser to the interaction, which enforces them.
+        const client = ctx.oidc.client as unknown as { gk_app_id?: string; gk_require_mfa?: boolean } | undefined;
+        if (client?.gk_require_mfa && !auth.mfaDone) return Check.REQUEST_PROMPT;
+        if (client?.gk_app_id && !(await isAssigned(db, tenantRef.current.id, client.gk_app_id, auth.user.id))) return Check.REQUEST_PROMPT;
         return Check.NO_NEED_TO_PROMPT;
       }),
     );
@@ -71,7 +76,12 @@ export function createOidc(deps: OidcDeps) {
       responseTypes: ['code'],
       clientAuthMethods: ['client_secret_basic', 'client_secret_post', 'none'],
       pkce: { required: (_ctx, client) => client.clientAuthMethod === 'none' },
-      extraClientMetadata: { properties: ['gk_app_id'] },
+      extraClientMetadata: {
+        properties: ['gk_app_id', 'gk_require_mfa'],
+        validator: (_ctx, key, value, metadata) => {
+          if (key === 'gk_require_mfa') metadata.gk_require_mfa = value === true;
+        },
+      },
       // Browser apps (SPAs) call the token/userinfo endpoints cross-origin: allow only their own redirect origins.
       clientBasedCORS: (_ctx, origin, client) =>
         client.redirectUris?.some((u) => {

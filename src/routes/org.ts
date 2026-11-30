@@ -18,6 +18,7 @@ import multipart from '@fastify/multipart';
 import { appIconUrl, registerBranding } from './branding.js';
 import { registerAccount } from './account.js';
 import { registerGroupsAdmin } from './groups-admin.js';
+import { registerUsersImport } from './users-import.js';
 import type { Oidc } from '../oidc/provider.js';
 import type { Kek } from '../crypto/kek.js';
 import { appsForUser } from '../apps.js';
@@ -42,6 +43,7 @@ export const orgRoutes =
     registerBranding(app, deps, area);
     registerAccount(app, deps, area);
     registerGroupsAdmin(app, deps, area);
+    registerUsersImport(app, deps, area);
     registerOrgAdmin(app, deps, area);
     registerAppsAdmin(app, deps, area);
     registerOidcInteractions(app, deps, area);

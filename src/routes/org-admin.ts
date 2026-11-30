@@ -208,7 +208,8 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
       req,
       reply,
       'Users',
-      html`<div class="page-head"><div><h1>Users</h1><p>People who can sign in to ${req.tenant.name}.</p></div></div>
+      html`<div class="page-head"><div><h1>Users</h1><p>People who can sign in to ${req.tenant.name}.</p></div>
+        <a class="btn secondary" href="${base}/admin/users/import">${icon('users', 16)} Import from CSV</a></div>
       ${o.notice ? html`<div class="ok" role="status">${o.notice}</div>` : ''}
       <section class="card">
         <div class="row"><h2>Invite a user</h2></div>
@@ -503,6 +504,26 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
             <span>Always require it for org admins<div class="hint">Recommended. Admins can change who has access to every app.</div></span></label>
           <div class="actions"><button type="submit">Save policy</button></div>
         </form>
+        <p class="hint">Individual apps can require two-step verification even when it's optional here: app → Settings → Sign-in policy.</p>
+      </section>
+      <section class="card" style="max-width:720px">
+        <h2 style="margin-top:0;font-size:17px">Passwords and sessions</h2>
+        <form method="post" action="${area.base(req.tenant)}/admin/security/sessions">
+          <input type="hidden" name="_csrf" value="${reply.generateCsrf()}">
+          <div class="grid2">
+            <div><label for="passwordMinLength">Minimum password length</label>
+              <input id="passwordMinLength" name="passwordMinLength" type="number" min="8" max="128" value="${req.tenant.settings.passwordMinLength ?? 12}">
+              <div class="hint">Applies to new and changed passwords. 12 or more recommended.</div></div>
+            <div></div>
+            <div><label for="sessionHours">Session lifetime (hours)</label>
+              <input id="sessionHours" name="sessionHours" type="number" min="1" max="168" value="${Math.round((req.tenant.settings.sessionTtlMinutes ?? 720) / 60)}">
+              <div class="hint">People sign in again after this, even if active. Default 12.</div></div>
+            <div><label for="idleMinutes">Sign out after inactivity (minutes)</label>
+              <input id="idleMinutes" name="idleMinutes" type="number" min="5" max="1440" value="${req.tenant.settings.idleTimeoutMinutes ?? 120}">
+              <div class="hint">Default 120. Apps keep their own sessions until those expire.</div></div>
+          </div>
+          <div class="actions"><button type="submit">Save</button></div>
+        </form>
       </section>`,
       200,
       'security',
@@ -510,6 +531,33 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
   }
 
   app.get('/admin/security', { preHandler: orgAdmin }, (req, reply) => settingsPage(req, reply));
+
+  app.post<{ Body: { passwordMinLength?: string; sessionHours?: string; idleMinutes?: string } }>(
+    '/admin/security/sessions',
+    { preHandler: orgAdmin, preValidation: app.csrfProtection },
+    async (req, reply) => {
+      const num = (v: string | undefined, min: number, max: number, dflt: number) => {
+        const n = parseInt(String(v ?? ''), 10);
+        return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : dflt;
+      };
+      const settings = {
+        ...req.tenant.settings,
+        passwordMinLength: num(req.body?.passwordMinLength, 8, 128, 12),
+        sessionTtlMinutes: num(req.body?.sessionHours, 1, 168, 12) * 60,
+        idleTimeoutMinutes: num(req.body?.idleMinutes, 5, 1440, 120),
+      };
+      await db.update(tenants).set({ settings, updatedAt: new Date() }).where(eq(tenants.id, req.tenant.id));
+      invalidateTenant(req.tenant.slug);
+      req.tenant = { ...req.tenant, settings };
+      await audit(db, req, {
+        event: 'org.settings.changed',
+        tenantId: req.tenant.id,
+        actorUserId: req.auth!.user.id,
+        metadata: { passwordMinLength: settings.passwordMinLength, sessionTtlMinutes: settings.sessionTtlMinutes, idleTimeoutMinutes: settings.idleTimeoutMinutes },
+      });
+      return settingsPage(req, reply, html`Password and session settings saved.`);
+    },
+  );
   app.get('/admin/settings', { preHandler: orgAdmin }, async (req, reply) => reply.redirect(`${area.base(req.tenant)}/admin/security`));
 
   for (const path of ['/admin/security', '/admin/settings']) app.post<{ Body: { mode?: string; requireForAdmins?: string } }>(
@@ -569,6 +617,8 @@ const EVENTS: Record<string, { label: string; icon: IconName; tone?: 'good' | 'b
   'group.member.added': { label: 'Added to group', icon: 'group' },
   'group.member.removed': { label: 'Removed from group', icon: 'group' },
   'audit.exported': { label: 'Activity exported', icon: 'activity' },
+  'users.imported': { label: 'Users imported', icon: 'users' },
+  'user.profile.updated': { label: 'Updated own profile', icon: 'users' },
 };
 const describeEvent = (e: string) => EVENTS[e] ?? { label: e, icon: 'activity' as IconName };
 

@@ -145,6 +145,10 @@ export function registerSamlRoutes(app: FastifyInstance, deps: { db: Db; kek: Ke
     return postToAcs(reply, s.acsUrl, xml, o.inResponseTo ? o.relayState : (o.relayState ?? s.defaultRelayState), a.name);
   }
 
+  // Per-app step-up: the app needs a session that passed two-step verification.
+  const needsStepUp = (req: FastifyRequest, a: App) => a.requireMfa && !req.auth!.amr.includes('mfa');
+  const stepUp = (req: FastifyRequest, reply: FastifyReply) => reply.redirect(`${area.base(req.tenant)}/mfa/verify?next=${encodeURIComponent(req.url)}`);
+
   // ── Metadata & certificate (public) ──────────────────────────────
   app.get<{ Params: { appId: string }; Querystring: { download?: string } }>('/saml/:appId/metadata', async (req, reply) => {
     const row = await load(req, req.params.appId);
@@ -253,6 +257,7 @@ export function registerSamlRoutes(app: FastifyInstance, deps: { db: Db; kek: Ke
     }
     const row = await load(req, p.app);
     if (!row) return problem(reply, 404, 'Unknown application', 'This application no longer exists.', req);
+    if (needsStepUp(req, row.a)) return stepUp(req, reply); // keeps the pending request for after MFA
     reply.clearCookie(pendingCookie, { path: `${area.base(req.tenant)}/saml` });
     return respond(req, reply, row, { inResponseTo: p.irt, relayState: p.rs ?? null });
   });
@@ -261,6 +266,7 @@ export function registerSamlRoutes(app: FastifyInstance, deps: { db: Db; kek: Ke
   app.get<{ Params: { appId: string } }>('/saml/:appId/init', { preHandler: guard(area) }, async (req, reply) => {
     const row = await load(req, req.params.appId);
     if (!row) return problem(reply, 404, 'Unknown application', 'This application does not exist.', req);
+    if (needsStepUp(req, row.a)) return stepUp(req, reply);
     return respond(req, reply, row, {});
   });
 }

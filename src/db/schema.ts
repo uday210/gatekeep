@@ -84,6 +84,7 @@ export type TenantSettings = {
   mfa?: MfaPolicy;
   passwordMinLength?: number;
   sessionTtlMinutes?: number;
+  idleTimeoutMinutes?: number;
 };
 export const nameIdSource = pgEnum('name_id_source', ['email', 'federation_id', 'username', 'id']);
 
@@ -289,6 +290,8 @@ export const applications = pgTable(
     description: text('description'),
     status: appStatus('status').notNull().default('active'),
     showInPortal: boolean('show_in_portal').notNull().default(true),
+    /** Step-up: signing in to this app always needs two-step verification, whatever the org policy. */
+    requireMfa: boolean('require_mfa').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

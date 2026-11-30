@@ -11,11 +11,14 @@ import type { Tenant } from '../tenancy.js';
 import { html, page, raw, shell, type Raw } from '../views/html.js';
 import { orgAdminNav, platformNav } from '../views/nav.js';
 import type { AuthArea } from './auth-pages.js';
+import { safeNext } from './next.js';
 
 export type MfaDeps = { db: Db; sessions: SessionStore; mfa: Mfa; secureCookies: boolean };
 
 const PENDING_TTL_MINUTES = 10;
 const MAX_CODE_ATTEMPTS = 5;
+/** Wrong step-up codes per session (process memory; a restart just resets the count). */
+const stepUpFailures = new Map<string, number>();
 
 type Pending = { userId: string; tokenId: string; attempts: number; next?: string; roles: { isOrgAdmin: boolean; isSuperAdmin: boolean } };
 
@@ -160,6 +163,66 @@ export function registerMfaPages(app: FastifyInstance, deps: MfaDeps, area: Auth
     },
   );
 
+  // ── Step-up: a signed-in session proves a second factor (per-app MFA) ──
+  const stepUpPage = (tenant: Tenant, reply: FastifyReply, next: string, error?: string) =>
+    noStore(reply)
+      .code(error ? 401 : 200)
+      .send(
+        card(
+          'Verify it’s you',
+          html`<h1>Confirm it’s you</h1>
+          <p class="sub">This app requires two-step verification. Enter the 6-digit code from your authenticator app.</p>
+          ${error ? html`<div class="err" role="alert">${error}</div>` : ''}
+          <form method="post" action="${area.base(tenant)}/mfa/verify">
+            <input type="hidden" name="_csrf" value="${reply.generateCsrf()}">
+            <input type="hidden" name="next" value="${next}">
+            <label for="code">Code</label>
+            <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required autofocus>
+            <div class="hint">Lost your phone? Enter one of your recovery codes instead.</div>
+            <button type="submit">Verify</button>
+          </form>
+          <p style="text-align:center;margin-top:16px"><a href="${area.landing(tenant)}">Cancel</a></p>`,
+        ),
+      );
+
+  const stepUpTarget = async (req: FastifyRequest, raw: string | undefined) => {
+    const tenant = await area.tenant(req);
+    return { tenant, next: safeNext(raw, area.base(tenant)) ?? area.landing(tenant) };
+  };
+
+  app.get<{ Querystring: { next?: string } }>('/mfa/verify', async (req, reply) => {
+    const { tenant, next } = await stepUpTarget(req, req.query.next);
+    if (!req.auth) return reply.redirect(`${area.base(tenant)}/login?next=${encodeURIComponent(next)}`);
+    if (req.auth.amr.includes('mfa')) return reply.redirect(next);
+    if ((await mfa.verifiedTotp(req.auth.user.id)).length === 0) return reply.redirect(`${area.base(tenant)}/mfa/setup?next=${encodeURIComponent(next)}`);
+    return stepUpPage(tenant, reply, next);
+  });
+
+  app.post<{ Body: { code?: string; next?: string } }>(
+    '/mfa/verify',
+    { preValidation: app.csrfProtection, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const { tenant, next } = await stepUpTarget(req, req.body?.next);
+      if (!req.auth) return reply.redirect(`${area.base(tenant)}/login`, 303);
+      const kind = await mfa.verifyLogin(tenant, req.auth.user, String(req.body?.code ?? '').slice(0, 20));
+      if (!kind) {
+        await audit(db, req, { event: 'mfa.challenge.failure', tenantId: tenant.id, actorUserId: req.auth.user.id, metadata: { stepUp: true } });
+        const fails = (stepUpFailures.get(req.auth.sessionId) ?? 0) + 1;
+        if (fails >= MAX_CODE_ATTEMPTS) {
+          stepUpFailures.delete(req.auth.sessionId);
+          await sessions.destroy(req, reply, tenant); // too many wrong codes: make them sign in again
+          return reply.redirect(`${area.base(tenant)}/login`, 303);
+        }
+        stepUpFailures.set(req.auth.sessionId, fails);
+        return stepUpPage(tenant, reply, next, 'That code didn’t work. Check your app and try again.');
+      }
+      stepUpFailures.delete(req.auth.sessionId);
+      await sessions.markMfa(req.auth.sessionId, 'otp');
+      await audit(db, req, { event: kind === 'recovery' ? 'mfa.recovery_code.used' : 'mfa.challenge.success', tenantId: tenant.id, actorUserId: req.auth.user.id, metadata: { stepUp: true } });
+      return reply.redirect(next, 303);
+    },
+  );
+
   // ── Authenticator setup: during login (required) or from the Security page ──
   const setupSubject = async (req: FastifyRequest, tenant: Tenant) => {
     const p = await step.loadPending(req, tenant);
@@ -168,7 +231,7 @@ export function registerMfaPages(app: FastifyInstance, deps: MfaDeps, area: Auth
     return null;
   };
 
-  const setupPage = async (tenant: Tenant, user: { id: string; email: string }, reply: FastifyReply, required: boolean, error?: string) => {
+  const setupPage = async (tenant: Tenant, user: { id: string; email: string }, reply: FastifyReply, required: boolean, error?: string, next?: string) => {
     const { qrSvg, manualKey } = await mfa.startEnrollment(tenant, user);
     return noStore(reply)
       .code(error ? 400 : 200)
@@ -182,6 +245,7 @@ export function registerMfaPages(app: FastifyInstance, deps: MfaDeps, area: Auth
           <p class="hint" style="text-align:center">Can’t scan? Enter this key: <code>${manualKey}</code></p>
           <form method="post" action="${area.base(tenant)}/mfa/setup">
             <input type="hidden" name="_csrf" value="${reply.generateCsrf()}">
+            ${next ? html`<input type="hidden" name="next" value="${next}">` : ''}
             <label for="code">Enter the 6-digit code from the app</label>
             <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required autofocus>
             <button type="submit">Verify and turn on</button>
@@ -190,14 +254,14 @@ export function registerMfaPages(app: FastifyInstance, deps: MfaDeps, area: Auth
       );
   };
 
-  app.get('/mfa/setup', async (req, reply) => {
+  app.get<{ Querystring: { next?: string } }>('/mfa/setup', async (req, reply) => {
     const tenant = await area.tenant(req);
     const s = await setupSubject(req, tenant);
     if (!s) return backToLogin(tenant, reply);
-    return setupPage(tenant, s.user, reply, Boolean(s.pending));
+    return setupPage(tenant, s.user, reply, Boolean(s.pending), undefined, safeNext(req.query.next, area.base(tenant)) ?? undefined);
   });
 
-  app.post<{ Body: { code?: string } }>(
+  app.post<{ Body: { code?: string; next?: string } }>(
     '/mfa/setup',
     { preValidation: app.csrfProtection, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
     async (req, reply) => {
@@ -206,7 +270,7 @@ export function registerMfaPages(app: FastifyInstance, deps: MfaDeps, area: Auth
       if (!s) return backToLogin(tenant, reply);
       if (!(await mfa.finishEnrollment(tenant, s.user, String(req.body?.code ?? '')))) {
         // A fresh QR is issued; the old pending secret is discarded.
-        return setupPage(tenant, s.user, reply, Boolean(s.pending), 'That code didn’t match. Scan the new QR code and try again.');
+        return setupPage(tenant, s.user, reply, Boolean(s.pending), 'That code didn’t match. Scan the new QR code and try again.', safeNext(req.body?.next, area.base(tenant)) ?? undefined);
       }
       const codes = await mfa.regenerateRecoveryCodes(s.user.id);
       await audit(db, req, { event: 'mfa.enrolled', tenantId: tenant.id, actorUserId: s.user.id, metadata: { type: 'totp' } });
@@ -217,7 +281,7 @@ export function registerMfaPages(app: FastifyInstance, deps: MfaDeps, area: Auth
         continueTo = await step.complete(req, reply, tenant, s.pending);
       } else {
         await sessions.markMfa(req.auth!.sessionId, 'otp');
-        continueTo = `${area.base(tenant)}/security`;
+        continueTo = safeNext(req.body?.next, area.base(tenant)) ?? `${area.base(tenant)}/security`;
       }
       return noStore(reply).send(
         card(

@@ -91,6 +91,10 @@ export function registerOidcInteractions(app: FastifyInstance, deps: { db: Db; o
         );
     }
 
+    // Per-app step-up: this app needs a session that passed two-step verification.
+    if ((ctx.client as unknown as { gk_require_mfa?: boolean }).gk_require_mfa && !req.auth.amr.includes('mfa')) {
+      return reply.redirect(`${base}/mfa/verify?next=${encodeURIComponent(`${base}/interaction/${req.params.uid}`)}`);
+    }
     await audit(db, req, { event: 'app.sso', tenantId: req.tenant.id, actorUserId: req.auth.user.id, targetType: 'application', targetId: appId, metadata: { protocol: 'oidc' } });
     reply.hijack();
     await ctx.provider.interactionFinished(

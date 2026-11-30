@@ -82,7 +82,7 @@ export function createSessionStore(db: Db, opts: { secureCookies: boolean }) {
       if (!row || row.user.status !== 'active') return null;
 
       const idleFor = now.getTime() - row.session.lastSeenAt.getTime();
-      if (idleFor > IDLE_TIMEOUT_MINUTES * 60_000) {
+      if (idleFor > (tenant.settings.idleTimeoutMinutes ?? IDLE_TIMEOUT_MINUTES) * 60_000) {
         await db.delete(idpSessions).where(eq(idpSessions.id, row.session.id));
         return null;
       }

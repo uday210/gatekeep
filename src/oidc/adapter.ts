@@ -114,5 +114,6 @@ async function findClient(db: Db, kek: Kek, tenantId: string, clientId: string) 
     token_endpoint_auth_method: c.tokenEndpointAuthMethod,
     scope: c.scopes.join(' '),
     gk_app_id: a.id, // declared in extraClientMetadata; used to enforce app assignment
+    gk_require_mfa: a.requireMfa, // step-up: this app needs a session that passed MFA
   };
 }

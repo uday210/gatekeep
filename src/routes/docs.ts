@@ -93,6 +93,7 @@ export const docsRoutes =
           <h2>2. Brand your sign-in page</h2>
           <p>Open <strong>Branding</strong> to add your logo and color. See <a href="/docs/branding">Branding &amp; sharing</a>.</p>
           <h2>3. Invite people</h2>
+          <p>One at a time from <strong>Users → Invite user</strong>, or many at once with <strong>Users → Import from CSV</strong> (columns <code>email, first_name, last_name, federation_id, groups, admin</code>; groups are created as needed).</p>
           <p><strong>Users → Invite user</strong>. Each person gets an email (or a link you send yourself) to choose a password. Every user has a <strong>Federation ID</strong> you can copy into apps like Salesforce.</p>
           <h2>4. Connect an app</h2>
           <p><strong>Applications → Create application</strong>, pick an integration and fill in a few values. The app's <strong>Quickstart</strong> tab then lists exactly what to paste in the other app, with your real values. Guides for every app are <a href="/docs">here</a>.</p>
@@ -141,6 +142,10 @@ export const docsRoutes =
             <tr><td>ACS URL</td><td>Where Gatekeep posts the SAML response</td><td>Shown in the app's SSO settings</td></tr>
             <tr><td>Signing certificate</td><td>Lets the app verify Gatekeep's signature</td><td>App → Sign-on → Download .crt</td></tr>
           </tbody></table>
+          <h2>Per-app sign-in policy</h2>
+          <p>Any app can <strong>require two-step verification</strong> (app → Settings → Sign-in policy), even when it's optional for the organization. Someone who signed in with only a password is asked for their authenticator code before entering that app, or to set one up. Use it for sensitive apps like AWS, Salesforce admin orgs or HR systems.</p>
+          <h2>Password and session settings</h2>
+          <p>Under <strong>Security</strong>: minimum password length (8–128), session lifetime (1–168 hours) and sign-out after inactivity (5–1440 minutes).</p>
           <h2>MFA</h2>
           <p>Gatekeep supports authenticator apps (TOTP) with recovery codes. The policy can be off, optional or required, and can always require MFA for admins. Apps can rely on Gatekeep's MFA; SAML assertions say whether MFA was used.</p>`,
         ),

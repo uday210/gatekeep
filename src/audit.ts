@@ -42,7 +42,9 @@ export type AuditEvent =
   | 'group.deleted'
   | 'group.member.added'
   | 'group.member.removed'
-  | 'audit.exported';
+  | 'audit.exported'
+  | 'users.imported'
+  | 'user.profile.updated';
 
 /** Best-effort audit write: never fails the request it describes. */
 export async function audit(

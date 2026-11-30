@@ -81,6 +81,18 @@ export async function accountCards(db: Db, req: FastifyRequest, csrf: string, ba
   const others = sessions.filter((s) => s.id !== a.sessionId).length;
   return html`
     <section class="card">
+      <div class="row"><h2>Profile</h2></div>
+      <form method="post" action="${base}/security/profile" style="max-width:520px">
+        <input type="hidden" name="_csrf" value="${csrf}">
+        <div class="grid2">
+          <div><label for="givenName">First name</label><input id="givenName" name="givenName" maxlength="100" value="${a.user.givenName ?? ''}" autocomplete="given-name"></div>
+          <div><label for="familyName">Last name</label><input id="familyName" name="familyName" maxlength="100" value="${a.user.familyName ?? ''}" autocomplete="family-name"></div>
+        </div>
+        <div class="hint">Apps receive your name when you sign in. Your email and Federation ID are managed by your administrator.</div>
+        <div class="actions"><button class="secondary" type="submit">Save profile</button></div>
+      </form>
+    </section>
+    <section class="card">
       <div class="row"><h2>Password</h2>${cred?.updated ? html`<span class="hint" style="margin:0">Changed ${relTime(cred.updated)}</span>` : ''}</div>
       <form method="post" action="${base}/security/password" style="max-width:420px">
         <input type="hidden" name="_csrf" value="${csrf}">
@@ -119,6 +131,7 @@ export const ACCOUNT_NOTICES: Record<string, { ok?: string; err?: string }> = {
   'password-wrong': { err: 'Your current password is incorrect.' },
   'password-locked': { err: 'Too many wrong attempts. Try again in 15 minutes.' },
   revoked: { ok: 'Signed out of that device.' },
+  profile: { ok: 'Profile saved.' },
   'revoked-others': { ok: 'Signed out of all other devices.' },
 };
 
@@ -150,6 +163,15 @@ export function registerAccount(app: FastifyInstance, deps: Deps, area: AuthArea
       return back(req, reply, 'password');
     },
   );
+
+  // ── Profile (own name) ───────────────────────────────────────────
+  app.post<{ Body: { givenName?: string; familyName?: string } }>('/security/profile', { preHandler: signedIn, preValidation: app.csrfProtection }, async (req, reply) => {
+    const tenant = await area.tenant(req);
+    const clean = (v: unknown) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 100) || null;
+    await db.update(users).set({ givenName: clean(req.body?.givenName), familyName: clean(req.body?.familyName), updatedAt: new Date() }).where(eq(users.id, req.auth!.user.id));
+    await audit(db, req, { event: 'user.profile.updated', tenantId: tenant.id, actorUserId: req.auth!.user.id, targetType: 'user', targetId: req.auth!.user.id });
+    return back(req, reply, 'profile');
+  });
 
   // ── Sessions ─────────────────────────────────────────────────────
   app.post<{ Params: { id: string } }>('/security/sessions/:id/revoke', { preHandler: signedIn, preValidation: app.csrfProtection }, async (req, reply) => {

@@ -148,6 +148,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
         connector: applications.connector,
         status: applications.status,
         logoUrl: applications.logoUrl,
+        requireMfa: applications.requireMfa,
         clientId: oidcClients.clientId,
         entityId: samlServiceProviders.spEntityId,
         assigned: sql<number>`(select count(*)::int from app_assignments x where x.app_id = "applications"."id")`,
@@ -173,7 +174,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
             <tbody>${rows.map((r) => {
               const c = connectorById(r.connector);
               return html`<tr>
-                <td><a class="cell-app" href="${base}/admin/apps/${r.id}">${appMark(r, c)}<strong>${r.name}</strong></a></td>
+                <td><a class="cell-app" href="${base}/admin/apps/${r.id}">${appMark(r, c)}<strong>${r.name}</strong>${r.requireMfa ? html` <span class="badge accent" title="Two-step verification required">MFA</span>` : ''}</a></td>
                 <td class="muted">${typeLabel(c)}</td>
                 <td>${r.clientId ?? r.entityId ? html`<span class="chip">${r.clientId ?? r.entityId}</span>` : '—'}</td>
                 <td>${r.assigned}</td>
@@ -437,6 +438,15 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
     const url = appIconUrl(a.logoUrl);
     return url ? html`<img class="app-icon ${size}" src="${url}" alt="">` : monogram(conn.mono, conn.color, size);
   };
+  const policyCard = (a: { requireMfa: boolean; name: string }, appBase: string, csrf: string) => html`
+    <div class="card"><div class="card-head"><div><h2>Sign-in policy</h2><p class="muted" style="margin:0">Extra rules for ${a.name}, on top of the organization's MFA policy.</p></div></div>
+      <form method="post" action="${appBase}/policy">
+        <input type="hidden" name="_csrf" value="${csrf}">
+        <label class="check"><input type="checkbox" name="requireMfa" value="1" ${a.requireMfa ? 'checked' : ''}>
+          <span><strong>Require two-step verification for this app</strong><span class="hint" style="display:block;margin:2px 0 0">People who signed in with only a password are asked for their authenticator code before entering ${a.name}. People without an authenticator are asked to set one up.</span></span></label>
+        <div class="actions" style="margin-top:8px"><button class="secondary" type="submit">Save policy</button></div>
+      </form></div>`;
+
   const iconCard = (a: { id: string; logoUrl: string | null; name: string }, conn: Connector, appBase: string, csrf: string) => html`
     <div class="card"><div class="card-head"><div><h2>App icon</h2><p class="muted" style="margin:0">Shown on users' dashboard tiles. Without one, ${a.name} uses ${conn.kind === 'integration' ? `the ${conn.name} initials` : 'its initials'}.</p></div></div>
       <div class="logo-row">${appMark(a, conn, 'lg')}
@@ -623,6 +633,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
               : ''}
             <div class="actions"><button type="submit">Save changes</button></div>
           </form></div>
+        ${policyCard(a, appBase, csrf)}
         ${iconCard(a, conn, appBase, csrf)}
         ${dangerZone(a, post)}`;
     }
@@ -634,7 +645,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
       html`<a class="back" href="${base}/admin/apps">${icon('arrowLeft', 16)} Back to applications</a>
       <div class="app-head">${appMark(a, conn, 'lg')}<div><h1>${a.name}</h1>
         <div class="meta">${typeLabel(conn)} <span>•</span> Audience <span class="chip">${sp.spEntityId}</span>
-          ${a.status === 'active' ? '' : html`<span class="badge disabled">Disabled</span>`}</div></div></div>
+          ${a.status === 'active' ? '' : html`<span class="badge disabled">Disabled</span>`}${a.requireMfa ? html`<span class="badge accent">${icon('shield', 12)} MFA required</span>` : ''}</div></div></div>
       <nav class="tabs">${TABS.map((t) => html`<a href="${appBase}?tab=${t}" class="${t === tab ? 'active' : ''}">${t === 'credentials' ? 'Sign-on' : tabNames[t]}</a>`)}</nav>
       ${o.notice ? html`<div class="ok" role="status">${o.notice}</div>` : ''}
       ${o.error ? html`<div class="err" role="alert">${o.error}</div>` : ''}
@@ -731,6 +742,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
               : ''}
             <div class="actions"><button type="submit">Save changes</button></div>
           </form></div>
+        ${policyCard(a, appBase, csrf)}
         ${iconCard(a, conn, appBase, csrf)}
         <div class="card" style="border-color:color-mix(in srgb,var(--danger) 35%,var(--border))">
           <h2>Danger zone</h2>
@@ -752,7 +764,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
       <div class="app-head">${appMark(a, conn, 'lg')}<div><h1>${a.name}</h1>
         <div class="meta">${typeLabel(conn)} <span>•</span> Client ID <span class="chip">${c.clientId}</span>
           <button type="button" class="copy" data-copy="${c.clientId}" title="Copy client ID" aria-label="Copy client ID">${icon('copy', 16)}</button>
-          ${a.status === 'active' ? '' : html`<span class="badge disabled">Disabled</span>`}</div></div></div>
+          ${a.status === 'active' ? '' : html`<span class="badge disabled">Disabled</span>`}${a.requireMfa ? html`<span class="badge accent">${icon('shield', 12)} MFA required</span>` : ''}</div></div></div>
       <nav class="tabs">${TABS.map((t) => html`<a href="${appBase}?tab=${t}" class="${t === tab ? 'active' : ''}">${tabNames[t]}</a>`)}</nav>
       ${o.notice ? html`<div class="ok" role="status">${o.notice}</div>` : ''}
       ${o.secret
@@ -764,6 +776,17 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
       o.error ? 400 : 200,
     );
   }
+
+  app.post<{ Params: { id: string }; Body: { requireMfa?: string } }>('/admin/apps/:id/policy', { preHandler: orgAdmin, preValidation: app.csrfProtection }, async (req, reply) => {
+    const row = await loadAny(req, req.params.id);
+    if (!row) return reply.code(404).send();
+    const requireMfa = req.body?.requireMfa === '1';
+    await db.update(applications).set({ requireMfa, updatedAt: new Date() }).where(eq(applications.id, row.a.id));
+    await log(req, 'app.updated', row.a.id, { requireMfa });
+    return detail(req, reply, row.a.id, 'settings', {
+      notice: html`${icon('check', 16)} ${requireMfa ? html`Two-step verification is now required for <strong>${row.a.name}</strong>.` : 'Policy saved.'}`,
+    });
+  });
 
   const ICON_MSG: Record<string, { notice?: string; error?: string }> = {
     saved: { notice: 'App icon updated.' },
