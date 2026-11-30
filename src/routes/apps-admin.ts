@@ -6,7 +6,7 @@ import { tenantIssuer, type Config } from '../config.js';
 import { CATEGORIES, CONNECTORS, connectorById, troubleFor, type AuthMethod, type Connector, type SamlNameIdSource, type SamlSettings } from '../connectors/index.js';
 import type { Kek } from '../crypto/kek.js';
 import type { Db } from '../db/client.js';
-import { appAssignments, applications, auditLogs, oidcClients, samlServiceProviders, users } from '../db/schema.js';
+import { appAssignments, applications, auditLogs, groups, oidcClients, samlServiceProviders, users } from '../db/schema.js';
 import { relTime } from './org-admin.js';
 import { appIconUrl } from './branding.js';
 import { loadSamlKey } from '../saml/keys.js';
@@ -486,16 +486,46 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
         .orderBy(asc(users.email));
       const ids = new Set(assigned.map((x) => x.userId));
       const candidates = (await db.select({ id: users.id, email: users.email }).from(users).where(eq(users.tenantId, req.tenant.id)).orderBy(asc(users.email))).filter((u) => !ids.has(u.id));
+      const groupRows = await db
+        .select({
+          id: appAssignments.id,
+          groupId: groups.id,
+          name: groups.name,
+          members: sql<number>`(select count(*)::int from group_members m where m.group_id = ${groups.id})`,
+        })
+        .from(appAssignments)
+        .innerJoin(groups, eq(groups.id, appAssignments.groupId))
+        .where(eq(appAssignments.appId, a.id))
+        .orderBy(asc(groups.name));
+      const gids = new Set(groupRows.map((g) => g.groupId));
+      const groupCandidates = (await db.select({ id: groups.id, name: groups.name }).from(groups).where(eq(groups.tenantId, req.tenant.id)).orderBy(asc(groups.name))).filter((g) => !gids.has(g.id));
       body = html`<div class="card">
-        <div class="card-head"><div><h2>Assigned users</h2><p class="muted" style="margin:0">Only these people can sign in to ${a.name}.</p></div></div>
+        <div class="card-head"><div><h2>Groups</h2><p class="muted" style="margin:0">Everyone in these groups can sign in to ${a.name}, including people added later.</p></div>
+          <a class="btn secondary sm" href="${base}/admin/groups">Manage groups</a></div>
+        ${groupCandidates.length
+          ? html`<form method="post" action="${appBase}/assign" class="create-row" style="margin-bottom:16px">
+              <input type="hidden" name="_csrf" value="${csrf}">
+              <select name="groupId" required style="flex:1;min-width:240px" aria-label="Group to assign">${groupCandidates.map((g) => html`<option value="${g.id}">${g.name}</option>`)}</select>
+              <button type="submit">${icon('plus', 16)} Assign group</button></form>`
+          : html`<p class="hint">${groupRows.length ? 'Every group is assigned.' : html`No groups yet. <a href="${base}/admin/groups">Create a group</a> to give a whole team access at once.`}</p>`}
+        ${groupRows.length
+          ? html`<div class="table-wrap"><table><thead><tr><th>Group</th><th>Members</th><th></th></tr></thead><tbody>
+              ${groupRows.map(
+                (g) => html`<tr><td><a href="${base}/admin/groups/${g.groupId}"><strong>${g.name}</strong></a></td><td>${g.members}</td>
+                  <td style="text-align:right">${post(`unassign/${g.id}`, 'Remove', 'secondary sm')}</td></tr>`,
+              )}</tbody></table></div>`
+          : ''}
+      </div>
+      <div class="card">
+        <div class="card-head"><div><h2>Individual users</h2><p class="muted" style="margin:0">People assigned directly, in addition to the groups above.</p></div></div>
         ${candidates.length
-          ? html`<form method="post" action="${appBase}/assign" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+          ? html`<form method="post" action="${appBase}/assign" class="create-row" style="margin-bottom:16px">
               <input type="hidden" name="_csrf" value="${csrf}">
               <select name="userId" required style="flex:1;min-width:240px" aria-label="User to assign">${candidates.map((u) => html`<option value="${u.id}">${u.email}</option>`)}</select>
-              <button type="submit">${icon('plus', 16)} Assign</button></form>`
+              <button type="submit">${icon('plus', 16)} Assign user</button></form>`
           : html`<p class="hint">Everyone in the organization is assigned.</p>`}
         ${assigned.length === 0
-          ? html`<div class="empty"><p>Nobody is assigned yet.</p></div>`
+          ? html`<div class="empty"><p>Nobody is assigned directly.</p></div>`
           : html`<div class="table-wrap"><table><thead><tr><th>User</th><th>Status</th><th></th></tr></thead><tbody>
               ${assigned.map(
                 (x) => html`<tr><td><a href="${base}/admin/users/${x.userId}">${x.email}</a>${x.givenName || x.familyName ? html`<div class="hint" style="margin:0">${[x.givenName, x.familyName].filter(Boolean).join(' ')}</div>` : ''}</td>
@@ -809,10 +839,20 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
     return detail(req, reply, row.a.id, 'settings', { notice: html`Application ${status === 'active' ? 'enabled' : 'disabled'}.` });
   });
 
-  app.post<{ Params: { id: string }; Body: { userId?: string } }>('/admin/apps/:id/assign', { preHandler: orgAdmin, preValidation: app.csrfProtection }, async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { userId?: string; groupId?: string } }>('/admin/apps/:id/assign', { preHandler: orgAdmin, preValidation: app.csrfProtection }, async (req, reply) => {
     const row = await loadAny(req, req.params.id);
+    if (!row) return reply.code(404).send();
+    const groupId = String(req.body?.groupId ?? '');
+    if (groupId) {
+      if (!isUuid(groupId)) return reply.code(404).send();
+      const [g] = await db.select().from(groups).where(and(eq(groups.id, groupId), eq(groups.tenantId, req.tenant.id))).limit(1);
+      if (!g) return reply.code(404).send();
+      await db.insert(appAssignments).values({ tenantId: req.tenant.id, appId: row.a.id, groupId: g.id }).onConflictDoNothing();
+      await log(req, 'app.assigned', row.a.id, { groupId: g.id, group: g.name });
+      return detail(req, reply, row.a.id, 'users', { notice: html`Everyone in <strong>${g.name}</strong> can now sign in to ${row.a.name}.` });
+    }
     const userId = String(req.body?.userId ?? '');
-    if (!row || !isUuid(userId)) return reply.code(404).send();
+    if (!isUuid(userId)) return reply.code(404).send();
     const [u] = await db.select().from(users).where(and(eq(users.id, userId), eq(users.tenantId, req.tenant.id))).limit(1);
     if (!u) return reply.code(404).send();
     await db.insert(appAssignments).values({ tenantId: req.tenant.id, appId: row.a.id, userId: u.id }).onConflictDoNothing();

@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { ACCOUNT_NOTICES, accountCards } from './account.js';
 import { audit } from '../audit.js';
 import { mfaRequiredFor, RECOVERY_CODE_COUNT, type Mfa } from '../auth/mfa.js';
 import type { SessionStore } from '../auth/sessions.js';
@@ -232,6 +233,10 @@ export function registerMfaPages(app: FastifyInstance, deps: MfaDeps, area: Auth
 
   // ── Security page (signed in) ────────────────────────────────────
   const securityPage = async (req: FastifyRequest, reply: FastifyReply, notice?: Raw) => {
+    const q = (req.query ?? {}) as { done?: string; msg?: string };
+    const n = ACCOUNT_NOTICES[q.done ?? ''];
+    if (!notice && n) notice = n.ok ? html`<div class="ok" role="status">${n.ok}</div>` : html`<div class="err" role="alert">${n.err!}</div>`;
+    if (!notice && q.done === 'password-invalid' && q.msg) notice = html`<div class="err" role="alert">${String(q.msg).slice(0, 200)}</div>`;
     const tenant = await area.tenant(req);
     const a = req.auth!;
     const enrolled = (await mfa.verifiedTotp(a.user.id))[0];
@@ -271,7 +276,8 @@ export function registerMfaPages(app: FastifyInstance, deps: MfaDeps, area: Auth
               ${a.mfaRequired ? html`<p class="hint">Your organization requires two-step verification, so it can't be turned off.</p>` : ''}`
             : html`<p class="muted">Add a code from your phone when you sign in, so a stolen password isn't enough.</p>
               <a class="btn" href="${base}/mfa/setup">Set up authenticator</a>`}
-        </section>`,
+        </section>
+        ${await accountCards(db, req, csrf, base, tenant.id)}`,
       }),
     );
   };

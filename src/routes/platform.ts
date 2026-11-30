@@ -5,6 +5,7 @@ import type { MfaDeps } from './mfa-pages.js';
 import type { TenantSettings } from '../db/schema.js';
 import { tenantAdmins, tenants, users } from '../db/schema.js';
 import { sendInvite, type InviteDeps } from '../invites.js';
+import { registerAccount } from './account.js';
 import { invalidateTenant, RESERVED_SLUGS, systemTenantLoader } from '../tenancy.js';
 import { copyable, html, monogram, shell, type Raw } from '../views/html.js';
 import { icon } from '../views/icons.js';
@@ -39,6 +40,7 @@ export const platformRoutes =
       landing: () => '/admin',
     };
     registerAuthPages(app, deps, area);
+    registerAccount(app, deps, area);
     const superAdmin = guard(area, (a) => a.isSuperAdmin);
 
     const send = (req: FastifyRequest, reply: FastifyReply, title: string, body: Raw, status = 200, active = 'orgs') => {

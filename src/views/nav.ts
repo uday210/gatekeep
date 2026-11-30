@@ -6,6 +6,7 @@ export const orgAdminNav = (base: string): NavSection[] => [
       { key: 'home', href: `${base}/admin`, label: 'Home', icon: 'home' },
       { key: 'apps', href: `${base}/admin/apps`, label: 'Applications', icon: 'apps' },
       { key: 'users', href: `${base}/admin/users`, label: 'Users', icon: 'users' },
+      { key: 'groups', href: `${base}/admin/groups`, label: 'Groups', icon: 'group' },
       { key: 'security', href: `${base}/admin/security`, label: 'Security', icon: 'shield' },
       { key: 'branding', href: `${base}/admin/branding`, label: 'Branding', icon: 'palette' },
       { key: 'activity', href: `${base}/admin/activity`, label: 'Activity', icon: 'activity' },

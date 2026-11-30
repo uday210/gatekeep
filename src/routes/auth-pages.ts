@@ -34,7 +34,7 @@ function safeNext(next: string | undefined, base: string): string | null {
   return next === base || next.startsWith(`${base}/`) || next.startsWith(`${base}?`) ? next : null;
 }
 
-function loginPage(tenant: Tenant, area: AuthArea, opts: { csrf: string; next?: string; error?: string; email?: string }) {
+function loginPage(tenant: Tenant, area: AuthArea, opts: { csrf: string; next?: string; error?: string; email?: string; notice?: string }) {
   const base = area.base(tenant);
   const title = area.kind === 'platform' ? 'Platform admin' : tenant.name;
   const br = (area.kind === 'org' && tenant.branding) || {};
@@ -44,12 +44,13 @@ function loginPage(tenant: Tenant, area: AuthArea, opts: { csrf: string; next?: 
       <h1>${br.headline || 'Sign in'}</h1>
       <p class="sub">${br.subheadline || title}</p>
       ${opts.error ? html`<div class="err" role="alert">${opts.error}</div>` : ''}
+      ${opts.notice ? html`<div class="ok" role="status">${opts.notice}</div>` : ''}
       <form method="post" action="${base}/login" autocomplete="on">
         <input type="hidden" name="_csrf" value="${opts.csrf}">
         ${opts.next ? html`<input type="hidden" name="next" value="${opts.next}">` : ''}
         <label for="email">Email</label>
         <input id="email" name="email" type="email" autocomplete="username" required value="${opts.email ?? ''}" ${opts.email ? '' : 'autofocus'}>
-        <label for="password">Password</label>
+        <div class="label-row"><label for="password">Password</label>${area.kind === 'org' ? html`<a href="${base}/forgot" class="forgot">Forgot password?</a>` : ''}</div>
         <input id="password" name="password" type="password" autocomplete="current-password" required ${opts.email ? 'autofocus' : ''}>
         <button type="submit">${br.buttonLabel || 'Sign in'}</button>
       </form>
@@ -81,7 +82,7 @@ export function registerAuthPages(app: FastifyInstance, deps: MfaDeps, area: Aut
 
   registerMfaPages(app, deps, area, secondStep);
 
-  const renderLogin = async (req: FastifyRequest, reply: FastifyReply, opts: { next?: string; error?: string; email?: string }) => {
+  const renderLogin = async (req: FastifyRequest, reply: FastifyReply, opts: { next?: string; error?: string; email?: string; notice?: string }) => {
     const tenant = await area.tenant(req);
     return reply
       .code(opts.error ? 401 : 200)
@@ -90,11 +91,11 @@ export function registerAuthPages(app: FastifyInstance, deps: MfaDeps, area: Aut
       .send(loginPage(tenant, area, { ...opts, csrf: reply.generateCsrf() }));
   };
 
-  app.get<{ Querystring: { next?: string } }>('/login', async (req, reply) => {
+  app.get<{ Querystring: { next?: string; notice?: string } }>('/login', async (req, reply) => {
     const tenant = await area.tenant(req);
     const next = safeNext(req.query.next, area.base(tenant)) ?? undefined;
     if (req.auth) return reply.redirect(next ?? area.landing(tenant));
-    return renderLogin(req, reply, { next });
+    return renderLogin(req, reply, { next, notice: req.query.notice === 'reset' ? 'Password updated. Sign in with your new password.' : undefined });
   });
 
   app.post<{ Body: LoginBody }>(

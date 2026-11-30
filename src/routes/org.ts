@@ -16,6 +16,8 @@ import { registerOidcInteractions } from '../oidc/routes.js';
 import { registerSamlRoutes } from '../saml/routes.js';
 import multipart from '@fastify/multipart';
 import { appIconUrl, registerBranding } from './branding.js';
+import { registerAccount } from './account.js';
+import { registerGroupsAdmin } from './groups-admin.js';
 import type { Oidc } from '../oidc/provider.js';
 import type { Kek } from '../crypto/kek.js';
 import { appsForUser } from '../apps.js';
@@ -38,6 +40,8 @@ export const orgRoutes =
     await app.register(multipart, { attachFieldsToBody: 'keyValues', limits: { fileSize: 5 * 1024 * 1024, files: 3, fields: 60, fieldSize: 8192 } });
     const { secondStep } = registerAuthPages(app, deps, area);
     registerBranding(app, deps, area);
+    registerAccount(app, deps, area);
+    registerGroupsAdmin(app, deps, area);
     registerOrgAdmin(app, deps, area);
     registerAppsAdmin(app, deps, area);
     registerOidcInteractions(app, deps, area);

@@ -32,7 +32,17 @@ export type AuditEvent =
   | 'app.assigned'
   | 'app.unassigned'
   | 'app.sso'
-  | 'app.access.denied';
+  | 'app.access.denied'
+  | 'user.password.reset.requested'
+  | 'user.password.reset'
+  | 'user.password.changed'
+  | 'user.sessions.revoked'
+  | 'group.created'
+  | 'group.updated'
+  | 'group.deleted'
+  | 'group.member.added'
+  | 'group.member.removed'
+  | 'audit.exported';
 
 /** Best-effort audit write: never fails the request it describes. */
 export async function audit(

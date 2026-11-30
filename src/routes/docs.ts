@@ -97,7 +97,8 @@ export const docsRoutes =
           <h2>4. Connect an app</h2>
           <p><strong>Applications → Create application</strong>, pick an integration and fill in a few values. The app's <strong>Quickstart</strong> tab then lists exactly what to paste in the other app, with your real values. Guides for every app are <a href="/docs">here</a>.</p>
           <h2>5. Assign access</h2>
-          <p>On the app's <strong>Users</strong> tab, assign the people who may use it. Only assigned people can sign in, and they get a tile on their dashboard.</p>
+          <p>On the app's <strong>Users</strong> tab, assign people or <strong>groups</strong>. Only assigned people can sign in, and they get a tile on their dashboard.</p>
+          <p>For teams, create a group under <strong>Groups</strong> (for example “Sales”), add its members and assign apps to the group once. People added to the group later get those apps automatically; people removed lose them.</p>
           <h2>6. Share the sign-in link</h2>
           <p>Send people <code>${org}/login</code>. After signing in they land on <code>${org}/dashboard</code> with their apps.</p>`,
         ),
@@ -121,8 +122,12 @@ export const docsRoutes =
             <li><strong>From the app</strong> (SP-initiated): someone opens the app, clicks “Sign in with SSO”, is sent to Gatekeep and back.</li>
             <li><strong>From Gatekeep</strong> (IdP-initiated): someone clicks a tile on their Gatekeep dashboard. SAML apps are signed in directly; OIDC apps are opened at their login URL, which starts sign-in.</li>
           </ul>
-          <h2>Assignments</h2>
+          <h2>Assignments and groups</h2>
           <p>Gatekeep only lets people into apps they're assigned to, and only shows them those tiles. Unassigned people see “You don't have access”.</p>
+          <p>An app can be assigned to individual users and to <strong>groups</strong>. A person can use the app if they're assigned directly or belong to any assigned group. A user's page lists their groups and every app they can reach.</p>
+          <h2>Sessions and passwords</h2>
+          <p>Signing in creates a Gatekeep session (12 hours, ending after 2 hours idle). People can see where they're signed in under <strong>Account security</strong> and sign out other devices; admins can sign a user out everywhere from the user's page. Changing or resetting a password signs out other devices. Apps keep their own sessions until those expire.</p>
+          <p>Forgotten passwords: the sign-in page has a <strong>Forgot password?</strong> link that emails a 30-minute reset link. Admins can also send one from the user's page; if email isn't set up, Gatekeep shows the link so the admin can pass it on.</p>
           <h2>Federation ID</h2>
           <p>A stable identifier for each user that other systems use to recognize them. It defaults to the user's Gatekeep ID (a UUID) and can be changed on the user's page. OIDC apps receive it as the <code>federation_id</code> claim; SAML apps can receive it as the NameID. In Salesforce, put it in the user's <strong>Federation ID</strong> field.</p>
           <h2>Identifiers you'll be asked for</h2>
@@ -186,6 +191,7 @@ export const docsRoutes =
           <h2>Signing in to Gatekeep</h2>
           ${troubleList([
             { problem: '“Too many attempts” / account locked', fix: html`After 5 wrong passwords the account is locked for 15 minutes. An admin can also unlock it from the user's page.` },
+            { problem: 'Forgot the password', fix: html`Use <strong>Forgot password?</strong> on the sign-in page. If the email doesn't arrive, an admin can open the user's page and click <strong>Send password reset</strong>; when email isn't configured it shows a link to pass on.` },
             { problem: 'Lost the authenticator phone', fix: html`Use a recovery code on the MFA screen. If there are none left, an admin can reset the user's MFA from their page.` },
             { problem: 'The invite link has expired', fix: html`Invite links last 7 days. An admin can resend it from the user's page.` },
           ])}

@@ -1,7 +1,9 @@
 import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit, type AuditEvent } from '../audit.js';
-import { idpSessions, mfaFactors, tenantAdmins, tenants, userCredentials, users, type MfaPolicy } from '../db/schema.js';
+import { groupMembers, groups, idpSessions, mfaFactors, tenantAdmins, tenants, userCredentials, users, type MfaPolicy } from '../db/schema.js';
+import { appsForUser } from '../apps.js';
+import { RESET_TTL_MINUTES, sendPasswordReset } from './account.js';
 import { sendInvite, type InviteDeps } from '../invites.js';
 import { invalidateTenant } from '../tenancy.js';
 import { effectiveFederationId, parseFederationId } from '../users.js';
@@ -17,8 +19,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 const fmtDate = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : '—');
 
-type UserAction = 'resend-invite' | 'suspend' | 'activate' | 'unlock' | 'reset-mfa' | 'make-admin' | 'remove-admin';
-const ACTIONS: UserAction[] = ['resend-invite', 'suspend', 'activate', 'unlock', 'reset-mfa', 'make-admin', 'remove-admin'];
+type UserAction = 'resend-invite' | 'suspend' | 'activate' | 'unlock' | 'reset-mfa' | 'make-admin' | 'remove-admin' | 'send-reset' | 'end-sessions';
+const ACTIONS: UserAction[] = ['resend-invite', 'suspend', 'activate', 'unlock', 'reset-mfa', 'make-admin', 'remove-admin', 'send-reset', 'end-sessions'];
 
 /** Org admin console: users, invites and MFA policy. Mounted under /t/:tenant/admin. */
 export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDeps, area: AuthArea) {
@@ -113,6 +115,35 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
     );
   });
 
+  // ── Activity export ─────────────────────────────────────────────
+  /** CSV cell: quoted, and neutralized if a spreadsheet would treat it as a formula. */
+  const csvCell = (v: unknown) => {
+    let s = v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v);
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+  app.get<{ Querystring: { days?: string } }>('/admin/activity.csv', { preHandler: orgAdmin }, async (req, reply) => {
+    const days = Math.min(Math.max(parseInt(req.query.days ?? '30', 10) || 30, 1), 365);
+    const since = new Date(Date.now() - days * 24 * 3600_000);
+    const rows = await db
+      .select({ createdAt: auditLogs.createdAt, event: auditLogs.event, actor: users.email, targetType: auditLogs.targetType, targetId: auditLogs.targetId, ip: auditLogs.ip, userAgent: auditLogs.userAgent, metadata: auditLogs.metadata })
+      .from(auditLogs)
+      .leftJoin(users, eq(users.id, auditLogs.actorUserId))
+      .where(and(eq(auditLogs.tenantId, req.tenant.id), sql`${auditLogs.createdAt} >= ${since.toISOString()}::timestamptz`))
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(50_000);
+    const header = ['time', 'event', 'description', 'actor', 'target_type', 'target_id', 'ip', 'user_agent', 'details'];
+    const lines = rows.map((r) =>
+      [r.createdAt.toISOString(), r.event, describeEvent(r.event).label, r.actor ?? '', r.targetType ?? '', r.targetId ?? '', r.ip ?? '', r.userAgent ?? '', r.metadata].map(csvCell).join(','),
+    );
+    await log(req, 'audit.exported', undefined, { days, rows: rows.length });
+    return reply
+      .type('text/csv; charset=utf-8')
+      .header('content-disposition', `attachment; filename="${req.tenant.slug}-activity-${new Date().toISOString().slice(0, 10)}.csv"`)
+      .header('cache-control', 'no-store')
+      .send('\ufeff' + [header.join(','), ...lines].join('\r\n') + '\r\n');
+  });
+
   // ── Activity ────────────────────────────────────────────────────
   app.get('/admin/activity', { preHandler: orgAdmin }, async (req, reply) => {
     const rows = await db
@@ -129,7 +160,10 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
       req,
       reply,
       'Activity',
-      html`<div class="page-head"><div><h1>Activity</h1><p>The latest 100 events in ${req.tenant.name}.</p></div></div>
+      html`<div class="page-head"><div><h1>Activity</h1><p>The latest 100 events in ${req.tenant.name}.</p></div>
+        <div class="export-row">
+          <a class="btn secondary" href="${area.base(req.tenant)}/admin/activity.csv?days=30">${icon('activity', 16)} Export 30 days (CSV)</a>
+          <a class="btn secondary" href="${area.base(req.tenant)}/admin/activity.csv?days=90">90 days</a></div></div>
       <div class="card">${rows.length === 0
         ? html`<div class="empty">No activity yet.</div>`
         : rows.map((r) => {
@@ -280,6 +314,9 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
     const hasMfa = (await mfa.verifiedTotp(u.id)).length > 0;
     const locked = Boolean(cred?.lockedUntil && cred.lockedUntil > new Date());
     const self = u.id === req.auth!.user.id;
+    const memberOf = await db.select({ id: groups.id, name: groups.name }).from(groupMembers).innerJoin(groups, eq(groups.id, groupMembers.groupId)).where(eq(groupMembers.userId, u.id)).orderBy(asc(groups.name));
+    const userApps = await appsForUser(db, req.tenant.id, u.id);
+    const [{ n: activeSessions } = { n: 0 }] = await db.select({ n: sql<number>`count(*)::int` }).from(idpSessions).where(and(eq(idpSessions.userId, u.id), sql`${idpSessions.expiresAt} > now()`));
     const csrf = reply.generateCsrf();
     const btn = (action: UserAction, label: string, cls = 'secondary') =>
       html`<form method="post" action="${base}/admin/users/${u.id}/${action}" class="inline">
@@ -306,12 +343,17 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
           <dt>Role</dt><dd>${adminRow ? `Admin (${adminRow.role})` : 'User'}</dd>
           <dt>Status</dt><dd><span class="badge ${locked ? 'locked' : u.status}">${locked ? 'locked' : u.status}</span></dd>
           <dt>Two-step verification</dt><dd>${hasMfa ? 'On' : 'Off'}</dd>
+          <dt>Groups</dt><dd>${memberOf.length ? html`<div class="chip-list">${memberOf.map((g) => html`<a class="tag" href="${base}/admin/groups/${g.id}">${g.name}</a>`)}</div>` : html`<span class="muted">None</span> · <a href="${base}/admin/groups">Groups</a>`}</dd>
+          <dt>Apps</dt><dd>${userApps.length ? html`<div class="chip-list">${userApps.map((a) => html`<a class="tag" href="${base}/admin/apps/${a.id}">${a.name}</a>`)}</div><div class="hint" style="margin:4px 0 0">Assigned directly or through a group.</div>` : html`<span class="muted">None</span>`}</dd>
+          <dt>Active sessions</dt><dd>${activeSessions}</dd>
           <dt>Last login</dt><dd>${fmtDate(u.lastLoginAt)}</dd>
           <dt>Created</dt><dd>${fmtDate(u.createdAt)}</dd>
         </dl>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:20px">
           ${u.status === 'invited' ? btn('resend-invite', 'Resend invite') : ''}
           ${locked ? btn('unlock', 'Unlock') : ''}
+          ${u.status === 'active' ? btn('send-reset', 'Send password reset') : ''}
+          ${activeSessions > 0 && !self ? btn('end-sessions', 'Sign out everywhere') : ''}
           ${hasMfa && !self ? btn('reset-mfa', 'Reset two-step verification') : ''}
           ${!self && !adminRow ? btn('make-admin', 'Make admin') : ''}
           ${!self && adminRow ? btn('remove-admin', 'Remove admin') : ''}
@@ -398,6 +440,17 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
           await endSessions(u.id);
           await log(req, 'mfa.reset_by_admin', u.id);
           return userPage(req, reply, u.id, html`Two-step verification removed. If it's required, they'll set it up again at next sign-in.`);
+        case 'send-reset': {
+          if (u.status !== 'active') break;
+          const r = await sendPasswordReset(deps, req, { tenant: t, user: u, requestedBy: req.auth!.user.id });
+          if (!r.manualLink) return userPage(req, reply, u.id, html`Password reset link emailed to <strong>${u.email}</strong>. It expires in ${RESET_TTL_MINUTES} minutes.`);
+          const why = r.emailError ? html`The email couldn't be sent (${r.emailError}).` : html`Email isn't configured.`;
+          return userPage(req, reply, u.id, html`${why} Send this reset link to <strong>${u.email}</strong> yourself (expires in ${RESET_TTL_MINUTES} minutes):<br><code>${r.manualLink}</code>`);
+        }
+        case 'end-sessions':
+          await endSessions(u.id);
+          await log(req, 'user.sessions.revoked', u.id, { scope: 'all', byAdmin: true });
+          return userPage(req, reply, u.id, html`Signed out of every device. Apps they already opened keep their own sessions until those expire.`);
         case 'make-admin':
           await db.insert(tenantAdmins).values({ tenantId: t.id, userId: u.id, role: 'admin' }).onConflictDoNothing();
           await log(req, 'user.role.changed', u.id, { admin: true });
@@ -507,6 +560,16 @@ const EVENTS: Record<string, { label: string; icon: IconName; tone?: 'good' | 'b
   'app.unassigned': { label: 'User removed from app', icon: 'users' },
   'app.sso': { label: 'Signed in to app', icon: 'logIn', tone: 'good' },
   'app.access.denied': { label: 'App access denied (not assigned)', icon: 'alert', tone: 'bad' },
+  'user.password.reset.requested': { label: 'Password reset requested', icon: 'key' },
+  'user.password.reset': { label: 'Password reset', icon: 'key', tone: 'good' },
+  'user.password.changed': { label: 'Password changed', icon: 'key', tone: 'good' },
+  'user.sessions.revoked': { label: 'Signed out of devices', icon: 'logout' },
+  'group.created': { label: 'Group created', icon: 'group' },
+  'group.updated': { label: 'Group updated', icon: 'group' },
+  'group.deleted': { label: 'Group deleted', icon: 'group' },
+  'group.member.added': { label: 'Added to group', icon: 'group' },
+  'group.member.removed': { label: 'Removed from group', icon: 'group' },
+  'audit.exported': { label: 'Activity exported', icon: 'activity' },
 };
 const describeEvent = (e: string) => EVENTS[e] ?? { label: e, icon: 'activity' as IconName };
 

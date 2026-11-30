@@ -305,6 +305,14 @@ img.app-icon.lg{width:56px;height:56px;border-radius:14px}
 .lp-foot{font-size:11.5px}
 .save-bar{position:sticky;bottom:0;z-index:5;display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(6px);border-top:1px solid var(--border);padding:14px 0;margin-top:8px}
 nav.brand-links{display:flex;justify-content:center;gap:16px;flex-wrap:wrap;margin-top:12px;font-size:13px;font-weight:600}
+.chip-list{display:flex;flex-wrap:wrap;gap:6px}
+a.tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent);text-decoration:none}
+a.tag:hover{text-decoration:none;filter:brightness(.97)}
+.export-row{display:flex;gap:8px;flex-wrap:wrap}
+.create-row{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}
+.create-row label{margin-top:0}
+.label-row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.label-row a.forgot{font-size:13px;font-weight:500}
 .card.share{border-color:color-mix(in srgb,var(--accent) 30%,var(--border))}
 details.disclosure{margin:16px 0 4px;border:1px solid var(--border);border-radius:10px;padding:10px 14px;background:var(--surface-2,transparent)}
 details.disclosure>summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--accent)}
