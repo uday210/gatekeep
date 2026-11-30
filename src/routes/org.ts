@@ -74,7 +74,7 @@ export const orgRoutes =
               const c = connectorById(a.connector);
               const inner = html`${monogram(c.mono, c.color, 'lg')}<div class="a-name">${a.name}</div>`;
               return a.initiateLoginUri
-                ? html`<a class="app-tile" href="${a.initiateLoginUri}">${inner}<div class="a-sub">Open ${icon('external', 13)}</div></a>`
+                ? html`<a class="app-tile" href="${a.initiateLoginUri}" target="_blank" rel="noopener noreferrer">${inner}<div class="a-sub">Open ${icon('external', 13)}</div></a>`
                 : html`<div class="app-tile" title="This app doesn't have a login URL yet; sign in from the app itself">${inner}<div class="a-sub">Open it from the app</div></div>`;
             })}</div>`}`,
       );
