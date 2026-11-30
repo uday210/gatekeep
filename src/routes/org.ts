@@ -8,12 +8,14 @@ import type { Db } from '../db/client.js';
 import { tenantAdmins, userCredentials, users } from '../db/schema.js';
 import { html, monogram, page, shell, type Raw } from '../views/html.js';
 import { icon } from '../views/icons.js';
-import { connectorById } from '../connectors.js';
+import { connectorById } from '../connectors/index.js';
 import { guard, registerAuthPages, type AuthArea } from './auth-pages.js';
 import { registerOrgAdmin } from './org-admin.js';
 import { registerAppsAdmin } from './apps-admin.js';
 import { registerOidcInteractions } from '../oidc/routes.js';
 import { registerSamlRoutes } from '../saml/routes.js';
+import multipart from '@fastify/multipart';
+import { appIconUrl, registerBranding } from './branding.js';
 import type { Oidc } from '../oidc/provider.js';
 import type { Kek } from '../crypto/kek.js';
 import { appsForUser } from '../apps.js';
@@ -32,7 +34,10 @@ export const orgRoutes =
       base: (t) => `/t/${t.slug}`,
       landing: (t) => `/t/${t.slug}/dashboard`,
     };
+    // Logo / icon uploads: fields land on req.body (files as Buffers), so CSRF reads body._csrf as usual.
+    await app.register(multipart, { attachFieldsToBody: 'keyValues', limits: { fileSize: 1024 * 1024, files: 1, fields: 20, fieldSize: 8192 } });
     const { secondStep } = registerAuthPages(app, deps, area);
+    registerBranding(app, deps, area);
     registerOrgAdmin(app, deps, area);
     registerAppsAdmin(app, deps, area);
     registerOidcInteractions(app, deps, area);
@@ -74,7 +79,8 @@ export const orgRoutes =
           ? html`<div class="card empty">${monogram('?', 'var(--subtle)', 'lg')}<h2>No apps yet</h2><p>Ask your administrator for access.</p></div>`
           : html`<div class="apps-grid">${apps.map((a) => {
               const c = connectorById(a.connector);
-              const inner = html`${monogram(c.mono, c.color, 'lg')}<div class="a-name">${a.name}</div>`;
+              const iconUrl = appIconUrl(a.logoUrl);
+              const inner = html`${iconUrl ? html`<img class="app-icon lg" src="${iconUrl}" alt="">` : monogram(c.mono, c.color, 'lg')}<div class="a-name">${a.name}</div>`;
               const href = a.protocol === 'saml' ? `${area.base(req.tenant)}/saml/${a.id}/init` : a.initiateLoginUri;
               return href
                 ? html`<a class="app-tile" href="${href}" target="_blank" rel="noopener noreferrer">${inner}<div class="a-sub">Open ${icon('external', 13)}</div></a>`

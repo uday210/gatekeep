@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { and, asc, eq } from 'drizzle-orm';
 import forge from 'node-forge';
 import type { Kek } from '../crypto/kek.js';
@@ -13,6 +13,8 @@ export type SamlKey = {
   certB64: string;
   privateKeyPem: string;
   notAfter: Date;
+  /** SHA-256 of the DER certificate, AA:BB:… (some SPs, e.g. Zendesk, ask for it). */
+  fingerprint: string;
 };
 
 const cache = new Map<string, SamlKey>();
@@ -72,6 +74,7 @@ export async function loadSamlKey(db: Db, kek: Kek, tenant: { id: string; slug: 
     kid: row!.kid,
     certPem,
     certB64: toB64(certPem),
+    fingerprint: createHash('sha256').update(Buffer.from(toB64(certPem), 'base64')).digest('hex').toUpperCase().match(/../g)!.join(':'),
     privateKeyPem: kek.decrypt(row!.privateKeyEnc, `key:${tenant.id}:${row!.kid}`),
     notAfter: forge.pki.certificateFromPem(certPem).validity.notAfter,
   };

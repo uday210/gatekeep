@@ -15,7 +15,7 @@ function mkCert() {
   c.validity.notBefore = new Date(); c.validity.notAfter = new Date(Date.now() + 1e10); c.setSubject([{ name: 'commonName', value: 't' }]); c.setIssuer([{ name: 'commonName', value: 't' }]);
   c.sign(fk, forge.md.sha256.create());
   const certPem = forge.pki.certificateToPem(c);
-  return { certPem, privateKeyPem: pem, certB64: certPem.replace(/-----[^-]+-----|\s/g, ''), kid: 'k', notAfter: new Date() };
+  return { certPem, privateKeyPem: pem, certB64: certPem.replace(/-----[^-]+-----|\s/g, ''), kid: 'k', notAfter: new Date(), fingerprint: '' };
 }
 const idp = mkCert(), sp = mkCert(), other = mkCert();
 const base = { idpEntityId: 'https://idp/t/x/saml/1', spEntityId: 'https://sp', acsUrl: 'https://sp/acs', nameId: 'fed-123', nameIdFormat: P.NAMEID.unspecified, sessionIndex: '_s', authnInstant: new Date(), mfa: true, attributes: { email: 'a@b.c', 'User.Email': 'a@b.c' }, key: idp };

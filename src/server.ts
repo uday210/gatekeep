@@ -11,6 +11,7 @@ import { tenantScope } from './tenancy.js';
 import { tenantInfoRoutes } from './routes/tenant-info.js';
 import { createSessionStore } from './auth/sessions.js';
 import { platformRoutes } from './routes/platform.js';
+import { docsRoutes } from './routes/docs.js';
 import { orgRoutes } from './routes/org.js';
 import { createMailer } from './email.js';
 import { createKek } from './crypto/kek.js';
@@ -86,6 +87,7 @@ export async function buildServer() {
   const mfa = createMfa(db, kek);
   const oidc = createOidc({ db, kek, cfg, sessions, log: app.log, secureCookies });
   const authDeps = { db, sessions, mfa, secureCookies };
+  await app.register(docsRoutes(cfg), { prefix: '/docs' });
   await app.register(platformRoutes({ ...authDeps, cfg, mailer }), { prefix: '/admin' });
   await app.register(
     tenantScope(db, [tenantInfoRoutes(cfg), oidcProtocolRoutes(oidc), orgRoutes({ ...authDeps, cfg, mailer, kek, oidc })]),

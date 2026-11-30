@@ -1,12 +1,14 @@
 import { randomBytes } from 'node:crypto';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit, type AuditEvent } from '../audit.js';
 import { tenantIssuer, type Config } from '../config.js';
-import { CONNECTORS, connectorById, type AuthMethod, type Connector, type SamlNameIdSource, type SamlSettings } from '../connectors.js';
+import { CATEGORIES, CONNECTORS, connectorById, troubleFor, type AuthMethod, type Connector, type SamlNameIdSource, type SamlSettings } from '../connectors/index.js';
 import type { Kek } from '../crypto/kek.js';
 import type { Db } from '../db/client.js';
-import { appAssignments, applications, oidcClients, samlServiceProviders, users } from '../db/schema.js';
+import { appAssignments, applications, auditLogs, oidcClients, samlServiceProviders, users } from '../db/schema.js';
+import { relTime } from './org-admin.js';
+import { appIconUrl } from './branding.js';
 import { loadSamlKey } from '../saml/keys.js';
 import { NAMEID, normalizeCert, parseSpMetadata, SamlError } from '../saml/protocol.js';
 import { samlUrls, USER_FIELD_LABELS, USER_FIELDS } from '../saml/routes.js';
@@ -145,6 +147,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
         name: applications.name,
         connector: applications.connector,
         status: applications.status,
+        logoUrl: applications.logoUrl,
         clientId: oidcClients.clientId,
         entityId: samlServiceProviders.spEntityId,
         assigned: sql<number>`(select count(*)::int from app_assignments x where x.app_id = "applications"."id")`,
@@ -170,7 +173,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
             <tbody>${rows.map((r) => {
               const c = connectorById(r.connector);
               return html`<tr>
-                <td><a class="cell-app" href="${base}/admin/apps/${r.id}">${monogram(c.mono, c.color)}<strong>${r.name}</strong></a></td>
+                <td><a class="cell-app" href="${base}/admin/apps/${r.id}">${appMark(r, c)}<strong>${r.name}</strong></a></td>
                 <td class="muted">${typeLabel(c)}</td>
                 <td>${r.clientId ?? r.entityId ? html`<span class="chip">${r.clientId ?? r.entityId}</span>` : '—'}</td>
                 <td>${r.assigned}</td>
@@ -182,35 +185,40 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
   // ── Catalog ──────────────────────────────────────────────────────
   app.get('/admin/apps/new', { preHandler: orgAdmin }, async (req, reply) => {
     const base = area.base(req.tenant);
-    const card = (c: Connector) => {
-      const inner = html`${monogram(c.mono, c.color)}<div style="min-width:0"><div class="t-name">${c.name}</div>
-        <div class="t-sub">${c.tagline}</div></div>
-        <span class="soon badge ${c.available ? 'accent' : 'soon'}">${c.available ? c.protocol.toUpperCase() : 'Coming soon'}</span>`;
-      return c.available
-        ? html`<a class="tile" data-card data-name="${`${c.name} ${c.tagline}`.toLowerCase()}" href="${base}/admin/apps/new/${c.id}" style="padding-right:76px">${inner}</a>`
-        : html`<div class="tile disabled" data-card data-name="${`${c.name} ${c.tagline}`.toLowerCase()}" aria-disabled="true" style="padding-right:110px">${inner}</div>`;
-    };
-    const typeCard = (c: Connector) => {
-      const inner = html`<span class="mono-tile lg neutral">${icon(c.icon ?? 'apps', 26)}</span>
+    const integrations = CONNECTORS.filter((c) => c.kind === 'integration' && c.available);
+    const card = (c: Connector) =>
+      html`<a class="tile" data-card data-proto="${c.protocol}" data-name="${`${c.name} ${c.tagline} ${c.category ?? ''}`.toLowerCase()}" href="${base}/admin/apps/new/${c.id}" style="padding-right:76px">
+        ${monogram(c.mono, c.color)}<div style="min-width:0"><div class="t-name">${c.name}</div><div class="t-sub">${c.tagline}</div></div>
+        <span class="soon badge ${c.protocol === 'saml' ? 'saml' : 'accent'}">${c.protocol.toUpperCase()}</span></a>`;
+    const typeCard = (c: Connector) =>
+      html`<a class="tile type-card" data-card data-proto="${c.protocol}" data-name="${`${c.name} ${c.tagline} ${c.examples ?? ''}`.toLowerCase()}" href="${base}/admin/apps/new/${c.id}">
+        <span class="mono-tile lg neutral">${icon(c.icon ?? 'apps', 26)}</span>
         <div class="t-name">${c.name}</div><div class="t-sub">${c.tagline}</div>
         ${c.examples ? html`<div class="t-ex">e.g. ${c.examples}</div>` : ''}
-        ${c.available ? '' : html`<span class="badge soon">Coming soon</span>`}`;
-      return c.available
-        ? html`<a class="tile type-card" href="${base}/admin/apps/new/${c.id}">${inner}</a>`
-        : html`<div class="tile type-card disabled" aria-disabled="true">${inner}</div>`;
-    };
+        <span class="badge ${c.protocol === 'saml' ? 'saml' : 'accent'}" style="margin-top:10px">${c.protocol.toUpperCase()}</span></a>`;
+    const counts = { all: integrations.length, oidc: integrations.filter((c) => c.protocol === 'oidc').length, saml: integrations.filter((c) => c.protocol === 'saml').length };
     return send(
       req,
       reply,
       'Create application',
       html`<a class="back" href="${base}/admin/apps">${icon('arrowLeft', 16)} Back to applications</a>
-      <div class="page-head"><div><h1>Create application</h1><p>Pick a prebuilt integration, or describe your own app.</p></div></div>
-      <div class="search" style="max-width:520px;margin-bottom:8px">${icon('search', 18)}
-        <input type="search" placeholder="Search integrations" data-filter="[data-card]" aria-label="Search integrations"></div>
-      <div class="section-title">Prebuilt integrations</div>
-      <div class="grid grid-3">${CONNECTORS.filter((c) => c.kind === 'integration').map(card)}</div>
-      <div class="section-title">Build your own</div>
-      <div class="grid grid-4">${CONNECTORS.filter((c) => c.kind === 'custom').map(typeCard)}</div>`,
+      <div class="page-head"><div><h1>Create application</h1><p>Pick one of ${counts.all} prebuilt integrations, or describe your own app.</p></div>
+        <a class="btn secondary" href="/docs" target="_blank" rel="noopener">${icon('book', 16)} Integration guides</a></div>
+      <div class="catalog-bar">
+        <div class="search">${icon('search', 18)}<input type="search" placeholder="Search integrations" data-catalog-search aria-label="Search integrations"></div>
+        <div class="chips" role="group" aria-label="Protocol">
+          <button type="button" class="chip-btn active" data-proto-filter="">All</button>
+          <button type="button" class="chip-btn" data-proto-filter="oidc">OIDC <span class="subtle">${counts.oidc}</span></button>
+          <button type="button" class="chip-btn" data-proto-filter="saml">SAML <span class="subtle">${counts.saml}</span></button>
+        </div>
+      </div>
+      ${CATEGORIES.map((cat) => {
+        const list = integrations.filter((c) => c.category === cat);
+        return list.length ? html`<section data-section><div class="section-title">${cat}</div><div class="grid grid-3">${list.map(card)}</div></section>` : '';
+      })}
+      <section data-section><div class="section-title">Build your own</div>
+        <div class="grid grid-4">${CONNECTORS.filter((c) => c.kind === 'custom').map(typeCard)}</div></section>
+      <div class="card empty" data-empty hidden><h2>No matches</h2><p>Try another name, or use a <a href="${base}/admin/apps/new/saml-custom">SAML 2.0</a> or <a href="${base}/admin/apps/new/oidc-web">OIDC</a> app.</p></div>`,
     );
   });
 
@@ -425,6 +433,47 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
     return row?.c ? { a: row.a, c: row.c } : null;
   }
 
+  const appMark = (a: { logoUrl: string | null }, conn: Connector, size: 'md' | 'lg' = 'md') => {
+    const url = appIconUrl(a.logoUrl);
+    return url ? html`<img class="app-icon ${size}" src="${url}" alt="">` : monogram(conn.mono, conn.color, size);
+  };
+  const iconCard = (a: { id: string; logoUrl: string | null; name: string }, conn: Connector, appBase: string, csrf: string) => html`
+    <div class="card"><div class="card-head"><div><h2>App icon</h2><p class="muted" style="margin:0">Shown on users' dashboard tiles. Without one, ${a.name} uses ${conn.kind === 'integration' ? `the ${conn.name} initials` : 'its initials'}.</p></div></div>
+      <div class="logo-row">${appMark(a, conn, 'lg')}
+        <form method="post" action="${appBase}/icon" enctype="multipart/form-data" class="icon-form">
+          <input type="hidden" name="_csrf" value="${csrf}">
+          <input name="icon" type="file" accept="image/png,image/jpeg,image/webp,image/gif" required aria-label="Icon image">
+          <button class="secondary" type="submit">${icon('image', 16)} Upload</button></form>
+        ${appIconUrl(a.logoUrl) ? html`<form method="post" action="${appBase}/icon" class="inline"><input type="hidden" name="_csrf" value="${csrf}"><input type="hidden" name="remove" value="1"><button class="secondary sm" type="submit">Remove</button></form>` : ''}
+      </div><div class="hint">Square PNG, JPEG, WebP or GIF, up to 256 KB.</div></div>`;
+
+  /** Setup checklist from real data: created → users assigned → first successful sign-in. */
+  async function setupPanel(req: FastifyRequest, a: { id: string; name: string }, conn: Connector, appBase: string): Promise<Raw> {
+    const [{ n } = { n: 0 }] = await db.select({ n: sql<number>`count(*)::int` }).from(appAssignments).where(eq(appAssignments.appId, a.id));
+    const [last] = await db
+      .select({ at: auditLogs.createdAt })
+      .from(auditLogs)
+      .where(and(eq(auditLogs.tenantId, req.tenant.id), eq(auditLogs.event, 'app.sso'), eq(auditLogs.targetId, a.id)))
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(1);
+    const vendor = conn.kind === 'integration' ? conn.name.replace(/ \(.*\)$/, '') : 'your app';
+    const item = (done: boolean, title: string, sub: Raw | string) =>
+      html`<li class="${done ? 'done' : ''}"><span class="ck">${done ? icon('check', 14) : ''}</span><div><strong>${title}</strong><div class="hint" style="margin:0">${sub}</div></div></li>`;
+    return html`<div class="card setup">
+      <div class="card-head"><div><h2>Setup progress</h2><p class="muted" style="margin:0">Part 1 happens here in Gatekeep, part 2 in ${vendor}.</p></div>
+        <a class="btn secondary sm" href="/docs/apps/${conn.id}" target="_blank" rel="noopener">${icon('book', 16)} Full guide</a></div>
+      <ol class="checklist">
+        ${item(true, 'Created in Gatekeep', 'Settings and credentials are ready.')}
+        ${item(Boolean(last), `Configured in ${vendor}`, last ? 'Confirmed by a successful sign-in.' : 'Follow the steps below.')}
+        ${item(n > 0, 'Users assigned', n > 0 ? `${n} ${n === 1 ? 'person' : 'people'} can sign in.` : html`<a href="${appBase}?tab=users">Assign people</a> who should see this app.`)}
+        ${item(Boolean(last), 'First sign-in', last ? html`Last successful sign-in ${relTime(last.at)}.` : 'Use “Try it” at the end of the steps.')}
+      </ol></div>`;
+  }
+
+  const troubleCard = (conn: Connector) =>
+    html`<div class="card"><div class="card-head"><div><h2>Troubleshooting</h2><p class="muted" style="margin:0">Common problems and how to fix them.</p></div></div>
+      ${troubleFor(conn).map((t) => html`<details class="trouble"><summary>${t.problem}</summary><div class="trouble-fix">${t.fix}</div></details>`)}</div>`;
+
   async function usersTab(req: FastifyRequest, a: { id: string; name: string }, csrf: string, post: (path: string, label: Raw | string, cls?: string, extra?: Raw, confirm?: string) => Raw): Promise<Raw> {
     const base = area.base(req.tenant);
     const appBase = `${base}/admin/apps/${a.id}`;
@@ -495,7 +544,10 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
     let body: Raw;
     if (tab === 'quickstart') {
       const qs = conn.samlQuickstart ?? connectorById('saml-custom').samlQuickstart!;
-      body = html`<div class="card">${qs({ appName: a.name, idp: urls, certPem: key.certPem, sp: settings, cfg: a.connectorConfig, links })}</div>`;
+      body = html`${await setupPanel(req, a, conn, appBase)}
+        <div class="card"><h2 style="margin-bottom:16px">${conn.kind === 'integration' ? `In ${conn.name.replace(/ \(.*\)$/, '')}` : 'In your app'}</h2>
+          ${qs({ appName: a.name, idp: urls, certPem: key.certPem, fingerprint: key.fingerprint, sp: settings, cfg: a.connectorConfig, links })}</div>
+        ${troubleCard(conn)}`;
     } else if (tab === 'credentials') {
       body = html`<div class="card">
           <div class="card-head"><div><h2>Identity provider details</h2><p class="muted" style="margin:0">Give these to ${a.name}. Most apps accept the metadata URL.</p></div>
@@ -541,6 +593,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
               : ''}
             <div class="actions"><button type="submit">Save changes</button></div>
           </form></div>
+        ${iconCard(a, conn, appBase, csrf)}
         ${dangerZone(a, post)}`;
     }
 
@@ -549,7 +602,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
       reply,
       a.name,
       html`<a class="back" href="${base}/admin/apps">${icon('arrowLeft', 16)} Back to applications</a>
-      <div class="app-head">${monogram(conn.mono, conn.color, 'lg')}<div><h1>${a.name}</h1>
+      <div class="app-head">${appMark(a, conn, 'lg')}<div><h1>${a.name}</h1>
         <div class="meta">${typeLabel(conn)} <span>•</span> Audience <span class="chip">${sp.spEntityId}</span>
           ${a.status === 'active' ? '' : html`<span class="badge disabled">Disabled</span>`}</div></div></div>
       <nav class="tabs">${TABS.map((t) => html`<a href="${appBase}?tab=${t}" class="${t === tab ? 'active' : ''}">${t === 'credentials' ? 'Sign-on' : tabNames[t]}</a>`)}</nav>
@@ -592,7 +645,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
     let body: Raw;
     if (tab === 'quickstart') {
       body = conn.quickstart
-        ? html`<div class="card">${conn.quickstart({
+        ? html`${await setupPanel(req, a, conn, appBase)}<div class="card"><h2 style="margin-bottom:16px">${conn.kind === 'integration' ? `In ${conn.name}` : 'In your app'}</h2>${conn.quickstart({
             appName: a.name,
             clientId: c.clientId,
             publicClient,
@@ -602,7 +655,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
             initiateLoginUri: c.initiateLoginUri,
             cfg: a.connectorConfig,
             links: { credentials: `${appBase}?tab=credentials`, users: `${appBase}?tab=users`, settings: `${appBase}?tab=settings` },
-          })}</div>`
+          })}</div>${troubleCard(conn)}`
         : html`<div class="card">No quickstart for this app type.</div>`;
     } else if (tab === 'credentials') {
       body = html`<div class="card">
@@ -648,6 +701,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
               : ''}
             <div class="actions"><button type="submit">Save changes</button></div>
           </form></div>
+        ${iconCard(a, conn, appBase, csrf)}
         <div class="card" style="border-color:color-mix(in srgb,var(--danger) 35%,var(--border))">
           <h2>Danger zone</h2>
           <div class="row" style="margin:12px 0 0"><div><strong>${a.status === 'active' ? 'Disable' : 'Enable'} application</strong>
@@ -665,7 +719,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
       reply,
       a.name,
       html`<a class="back" href="${base}/admin/apps">${icon('arrowLeft', 16)} Back to applications</a>
-      <div class="app-head">${monogram(conn.mono, conn.color, 'lg')}<div><h1>${a.name}</h1>
+      <div class="app-head">${appMark(a, conn, 'lg')}<div><h1>${a.name}</h1>
         <div class="meta">${typeLabel(conn)} <span>•</span> Client ID <span class="chip">${c.clientId}</span>
           <button type="button" class="copy" data-copy="${c.clientId}" title="Copy client ID" aria-label="Copy client ID">${icon('copy', 16)}</button>
           ${a.status === 'active' ? '' : html`<span class="badge disabled">Disabled</span>`}</div></div></div>
@@ -681,9 +735,17 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
     );
   }
 
-  app.get<{ Params: { id: string }; Querystring: { tab?: string } }>('/admin/apps/:id', { preHandler: orgAdmin }, (req, reply) => {
+  const ICON_MSG: Record<string, { notice?: string; error?: string }> = {
+    saved: { notice: 'App icon updated.' },
+    removed: { notice: 'App icon removed.' },
+    missing: { error: 'Choose an image to upload.' },
+    toolarge: { error: 'Images can be up to 256 KB.' },
+    badtype: { error: 'Use a PNG, JPEG, WebP or GIF image.' },
+  };
+  app.get<{ Params: { id: string }; Querystring: { tab?: string; icon?: string } }>('/admin/apps/:id', { preHandler: orgAdmin }, (req, reply) => {
     const tab = (TABS as readonly string[]).includes(req.query.tab ?? '') ? (req.query.tab as Tab) : 'quickstart';
-    return detail(req, reply, req.params.id, tab);
+    const m = ICON_MSG[req.query.icon ?? ''];
+    return detail(req, reply, req.params.id, tab, m ? { notice: m.notice ? html`${icon('check', 16)} ${m.notice}` : undefined, error: m.error } : {});
   });
 
   app.post<{ Params: { id: string }; Body: Form }>('/admin/apps/:id', { preHandler: orgAdmin, preValidation: app.csrfProtection }, async (req, reply) => {

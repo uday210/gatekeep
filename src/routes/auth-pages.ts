@@ -40,7 +40,7 @@ function loginPage(tenant: Tenant, area: AuthArea, opts: { csrf: string; next?: 
   return page(
     `Sign in · ${title}`,
     html`<main class="wrap"><div class="card">
-      <h1>Sign in</h1>
+      <h1>${(area.kind === 'org' && tenant.branding?.headline) || 'Sign in'}</h1>
       <p class="sub">${title}</p>
       ${opts.error ? html`<div class="err" role="alert">${opts.error}</div>` : ''}
       <form method="post" action="${base}/login" autocomplete="on">
@@ -52,6 +52,7 @@ function loginPage(tenant: Tenant, area: AuthArea, opts: { csrf: string; next?: 
         <input id="password" name="password" type="password" autocomplete="current-password" required ${opts.email ? 'autofocus' : ''}>
         <button type="submit">Sign in</button>
       </form>
+      ${area.kind === 'org' && tenant.branding?.message ? html`<p class="brand-msg">${tenant.branding.message}</p>` : ''}
     </div></main>`,
   );
 }

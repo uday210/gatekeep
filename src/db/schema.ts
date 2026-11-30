@@ -44,6 +44,9 @@ export type MfaPolicy = {
   requireForAdmins: boolean;
   allowedFactors: Array<'totp' | 'email_otp' | 'sms_otp' | 'webauthn'>;
 };
+/** Org branding: logo (served from brand_assets), color, and sign-in page copy. */
+export type TenantBranding = { logoUrl?: string; primaryColor?: string; headline?: string; message?: string };
+
 export type TenantSettings = {
   mfa?: MfaPolicy;
   passwordMinLength?: number;
@@ -63,7 +66,7 @@ export const tenants = pgTable(
     // The single 'platform' tenant that holds super admins. Never shown as a customer org.
     isSystem: boolean('is_system').notNull().default(false),
     customDomain: text('custom_domain'),
-    branding: jsonb('branding').$type<{ logoUrl?: string; primaryColor?: string }>().notNull().default({}),
+    branding: jsonb('branding').$type<TenantBranding>().notNull().default({}),
     settings: jsonb('settings').$type<TenantSettings>().notNull().default({}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -325,6 +328,22 @@ export const appAssignments = pgTable(
     uniqueIndex('app_assignments_user_uq').on(t.appId, t.userId),
     uniqueIndex('app_assignments_group_uq').on(t.appId, t.groupId),
   ],
+);
+
+// ───────────────────────────── Branding assets ─────────────────────────────
+
+/** Small images (org logo, app icons) uploaded by admins. key: 'logo' | 'app:<appId>'. */
+export const brandAssets = pgTable(
+  'brand_assets',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    key: text('key').notNull(),
+    mime: text('mime').notNull(),
+    dataB64: text('data_b64').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('brand_assets_tenant_key_uq').on(t.tenantId, t.key)],
 );
 
 // ───────────────────────────── Keys ─────────────────────────────

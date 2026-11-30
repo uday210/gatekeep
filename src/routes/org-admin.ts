@@ -84,6 +84,10 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
       reply,
       'Home',
       html`<div class="page-head"><div><h1>Welcome, ${req.auth!.user.givenName ?? 'admin'}</h1><p>Here's how ${t.name} is set up.</p></div></div>
+      <div class="card share"><div class="row" style="margin:0;flex-wrap:wrap;gap:12px"><div><strong>${icon('globe', 16)} Your organization's sign-in link</strong>
+          <div class="hint" style="margin:0">Share it with your users: they sign in here and see their apps.</div></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${copyable(`${deps.cfg.PUBLIC_URL}/t/${t.slug}/login`)}
+          <a class="btn secondary sm" href="${base}/admin/branding">${icon('palette', 16)} Customize</a></div></div></div>
       <div class="grid grid-4" style="margin-bottom:24px">
         <div class="stat"><div class="n">${s0.users}</div><div class="l">Users${s0.invited ? ` · ${s0.invited} invited` : ''}</div></div>
         <div class="stat"><div class="n">${s0.apps}</div><div class="l">Applications</div></div>
@@ -97,15 +101,13 @@ export function registerOrgAdmin(app: FastifyInstance, deps: MfaDeps & InviteDep
         <div class="hero-art" aria-hidden="true">${art.map(([m, c]) => html`<span style="background:${c!}">${m!}</span>`)}</div></div>
       <div class="section-title">Next steps</div>
       <div class="grid grid-2">
-        ${nextStep('apps', 'Add an application', 'Connect Salesforce, Grafana or your own app.', s0.apps > 0, `${base}/admin/apps/new`, s0.apps > 0 ? 'Add another' : 'Create application')}
+        ${nextStep('apps', 'Add an application', 'Connect Salesforce, Slack, GitHub and 25+ other apps, or your own.', s0.apps > 0, `${base}/admin/apps/new`, s0.apps > 0 ? 'Add another' : 'Create application')}
         ${nextStep('users', 'Invite your team', 'Invited people set their own password from an email link.', s0.users > 1, `${base}/admin/users`, s0.users > 1 ? 'Manage users' : 'Invite users')}
         ${nextStep('logIn', 'Give people access', 'Assign users to apps so the apps appear on their dashboard.', s0.assignments > 0, `${base}/admin/apps`, 'Assign users')}
+        ${nextStep('palette', 'Brand your sign-in page', 'Add your logo and color so people recognize the page.', Boolean(t.branding?.logoUrl || t.branding?.primaryColor), `${base}/admin/branding`, t.branding?.logoUrl || t.branding?.primaryColor ? 'Edit branding' : 'Add branding')}
         ${nextStep('shield', 'Require two-step verification', 'Protect every account with an authenticator app.', mode === 'required', `${base}/admin/security`, mode === 'required' ? 'Review policy' : 'Set policy')}
       </div>
-      <div class="section-title">Your sign-in page</div>
-      <div class="card"><div class="row" style="margin:0"><div><strong>Share this link with your users</strong>
-        <div class="hint" style="margin:0">They sign in here and see their apps.</div></div>
-        ${copyable(`${deps.cfg.PUBLIC_URL}/t/${t.slug}/login`)}</div></div>`,
+`,
       200,
       'home',
     );
@@ -508,7 +510,7 @@ const EVENTS: Record<string, { label: string; icon: IconName; tone?: 'good' | 'b
 };
 const describeEvent = (e: string) => EVENTS[e] ?? { label: e, icon: 'activity' as IconName };
 
-function relTime(d: Date): string {
+export function relTime(d: Date): string {
   const s = Math.round((Date.now() - d.getTime()) / 1000);
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;

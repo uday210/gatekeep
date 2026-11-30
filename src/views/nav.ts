@@ -7,6 +7,7 @@ export const orgAdminNav = (base: string): NavSection[] => [
       { key: 'apps', href: `${base}/admin/apps`, label: 'Applications', icon: 'apps' },
       { key: 'users', href: `${base}/admin/users`, label: 'Users', icon: 'users' },
       { key: 'security', href: `${base}/admin/security`, label: 'Security', icon: 'shield' },
+      { key: 'branding', href: `${base}/admin/branding`, label: 'Branding', icon: 'palette' },
       { key: 'activity', href: `${base}/admin/activity`, label: 'Activity', icon: 'activity' },
     ],
   },
@@ -17,6 +18,7 @@ export const orgAdminNav = (base: string): NavSection[] => [
       { key: 'account', href: `${base}/security`, label: 'Account security', icon: 'key' },
     ],
   },
+  { label: 'Help', items: [{ key: 'docs', href: '/docs', label: 'Docs & guides', icon: 'book' }] },
 ];
 
 export const platformNav: NavSection[] = [
@@ -27,4 +29,5 @@ export const platformNav: NavSection[] = [
     ],
   },
   { label: 'You', items: [{ key: 'account', href: '/admin/security', label: 'Account security', icon: 'key' }] },
+  { label: 'Help', items: [{ key: 'docs', href: '/docs', label: 'Docs & guides', icon: 'book' }] },
 ];

@@ -2,7 +2,7 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { Kek } from '../crypto/kek.js';
 import type { Db } from '../db/client.js';
 import { applications, oidcClients, oidcPayloads } from '../db/schema.js';
-import { connectorById } from '../connectors.js';
+import { connectorById } from '../connectors/index.js';
 
 const GRANT_BOUND = new Set([
   'AccessToken',
