@@ -154,7 +154,7 @@ export const docsRoutes =
           <h2>Customize the sign-in page</h2>
           <ol>
             <li>In your admin console open <strong>Branding</strong>.</li>
-            <li>Upload a logo (PNG, JPEG or WebP, up to 256 KB). It appears on the sign-in page, in the top bar and as the browser tab icon.</li>
+            <li>Upload a logo (PNG, JPEG, WebP or GIF, up to 1 MB). It appears on the sign-in page, in the top bar and as the browser tab icon.</li>
             <li>Pick a brand color. Buttons and links use it.</li>
             <li>Optionally set a headline and a short message, for example who to contact for help.</li>
             <li>Save. The preview on the page shows the result; open the sign-in link in a private window to see it live.</li>

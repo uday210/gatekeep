@@ -285,6 +285,7 @@ img.app-icon.lg{width:56px;height:56px;border-radius:14px}
 .bp-input{height:32px;border:1px solid var(--border);border-radius:8px;margin:8px 0;background:var(--surface)}
 .bp-btn{margin-top:12px;background:var(--accent);color:var(--accent-text);border-radius:8px;padding:8px;font-weight:600;font-size:14px}
 .bp-msg,.brand-msg{color:var(--muted);font-size:13px;margin:16px 0 0;text-align:center;white-space:pre-line}
+.file-err{width:100%;margin:8px 0 0}
 .card.share{border-color:color-mix(in srgb,var(--accent) 30%,var(--border))}
 details.disclosure{margin:16px 0 4px;border:1px solid var(--border);border-radius:10px;padding:10px 14px;background:var(--surface-2,transparent)}
 details.disclosure>summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--accent)}
@@ -336,6 +337,19 @@ export const JS = `
   document.addEventListener('submit', function(e){
     var f = e.target; var msg = f.getAttribute('data-confirm');
     if (msg && !window.confirm(msg)) e.preventDefault();
+  });
+  // Warn before uploading an image that's too large.
+  document.addEventListener('change', function(e){
+    var inp = e.target; if (!inp.matches || !inp.matches('input[type=file][data-max-bytes]')) return;
+    var max = +inp.getAttribute('data-max-bytes'); var f = inp.files && inp.files[0];
+    var note = inp.parentNode.querySelector('.file-err');
+    if (note) note.remove();
+    if (f && f.size > max) {
+      inp.value = '';
+      note = document.createElement('div'); note.className = 'err file-err'; note.setAttribute('role','alert');
+      note.textContent = 'That image is ' + (f.size/1048576).toFixed(1) + ' MB. Use one up to ' + Math.round(max/1048576) + ' MB (try exporting a smaller PNG).';
+      inp.parentNode.appendChild(note);
+    }
   });
   // SAML HTTP-POST binding: send the response on to the service provider.
   var auto = function(){ var f = document.querySelector('form[data-autosubmit]'); if (f) f.submit(); };

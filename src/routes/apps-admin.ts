@@ -442,10 +442,10 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
       <div class="logo-row">${appMark(a, conn, 'lg')}
         <form method="post" action="${appBase}/icon" enctype="multipart/form-data" class="icon-form">
           <input type="hidden" name="_csrf" value="${csrf}">
-          <input name="icon" type="file" accept="image/png,image/jpeg,image/webp,image/gif" required aria-label="Icon image">
+          <input name="icon" type="file" accept="image/png,image/jpeg,image/webp,image/gif" required aria-label="Icon image" data-max-bytes="1048576">
           <button class="secondary" type="submit">${icon('image', 16)} Upload</button></form>
         ${appIconUrl(a.logoUrl) ? html`<form method="post" action="${appBase}/icon" class="inline"><input type="hidden" name="_csrf" value="${csrf}"><input type="hidden" name="remove" value="1"><button class="secondary sm" type="submit">Remove</button></form>` : ''}
-      </div><div class="hint">Square PNG, JPEG, WebP or GIF, up to 256 KB.</div></div>`;
+      </div><div class="hint">Square PNG, JPEG, WebP or GIF, up to 1 MB.</div></div>`;
 
   /** Setup checklist from real data: created → users assigned → first successful sign-in. */
   async function setupPanel(req: FastifyRequest, a: { id: string; name: string }, conn: Connector, appBase: string): Promise<Raw> {
@@ -739,7 +739,7 @@ export function registerAppsAdmin(app: FastifyInstance, deps: { db: Db; kek: Kek
     saved: { notice: 'App icon updated.' },
     removed: { notice: 'App icon removed.' },
     missing: { error: 'Choose an image to upload.' },
-    toolarge: { error: 'Images can be up to 256 KB.' },
+    toolarge: { error: 'That image is too large. Use one up to 1 MB.' },
     badtype: { error: 'Use a PNG, JPEG, WebP or GIF image.' },
   };
   app.get<{ Params: { id: string }; Querystring: { tab?: string; icon?: string } }>('/admin/apps/:id', { preHandler: orgAdmin }, (req, reply) => {

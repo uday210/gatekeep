@@ -13,7 +13,7 @@ import { guard, type AuthArea } from './auth-pages.js';
 
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 export const HEX_COLOR = /^#[0-9a-f]{6}$/i;
-const MAX_IMAGE_BYTES = 256 * 1024;
+export const MAX_IMAGE_BYTES = 1024 * 1024;
 const MAX_HEADLINE = 60;
 const MAX_MESSAGE = 300;
 
@@ -67,6 +67,16 @@ export function registerBranding(app: FastifyInstance, deps: { db: Db; cfg: Conf
   const { db, cfg } = deps;
   const orgAdmin = guard(area, (a) => a.isOrgAdmin);
 
+  // Uploads over the multipart hard limit fail before the handler runs: send the admin back with a readable message.
+  app.setErrorHandler((err: Error & { code?: string; statusCode?: number }, req, reply) => {
+    if (err.code === 'FST_REQ_FILE_TOO_LARGE' || err.code === 'FST_PARTS_LIMIT' || err.code === 'FST_FILES_LIMIT') {
+      const base = area.base(req.tenant);
+      const m = /\/admin\/apps\/([0-9a-f-]{36})\/icon$/.exec(req.url.split('?')[0]!);
+      return reply.redirect(m ? `${base}/admin/apps/${m[1]}?tab=settings&icon=toolarge` : `${base}/admin/branding?error=toolarge`, 303);
+    }
+    return reply.send(err); // everything else goes to the server-wide handler
+  });
+
   // Apply the org's branding to every HTML page in this area.
   app.addHook('onSend', async (req, reply, payload) => {
     if (typeof payload !== 'string' || !req.tenant?.branding) return payload;
@@ -90,7 +100,7 @@ export function registerBranding(app: FastifyInstance, deps: { db: Db; cfg: Conf
 
   /** Validates and stores an image; returns its versioned URL path or an error. */
   async function store(req: FastifyRequest, key: string, buf: Buffer, path: string): Promise<{ url?: string; error?: string }> {
-    if (buf.length > MAX_IMAGE_BYTES) return { error: `Images can be up to ${MAX_IMAGE_BYTES / 1024} KB.` };
+    if (buf.length > MAX_IMAGE_BYTES) return { error: 'Images can be up to 1 MB.' };
     const mime = sniffImage(buf);
     if (!mime) return { error: 'Use a PNG, JPEG, WebP or GIF image.' };
     const dataB64 = buf.toString('base64');
@@ -153,8 +163,8 @@ export function registerBranding(app: FastifyInstance, deps: { db: Db; cfg: Conf
             <input type="hidden" name="_csrf" value="${csrf}">
             <label for="logo">Logo</label>
             <div class="logo-row">${b.logoUrl ? html`<img class="logo-preview" src="${b.logoUrl}" alt="Current logo">` : html`<span class="logo-preview empty">${req.tenant.name.slice(0, 1).toUpperCase()}</span>`}
-              <input id="logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></div>
-            <div class="hint">PNG, JPEG, WebP or GIF, up to 256 KB. A wide logo on a transparent background works best. Also used as the browser tab icon.</div>
+              <input id="logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-max-bytes="${MAX_IMAGE_BYTES}"></div>
+            <div class="hint">PNG, JPEG, WebP or GIF, up to 1 MB. A wide logo on a transparent background works best. Also used as the browser tab icon.</div>
             ${b.logoUrl ? html`<label class="check"><input type="checkbox" name="removeLogo" value="1"> Remove the logo</label>` : ''}
             <label for="primaryColor">Brand color</label>
             <div class="color-row"><input id="primaryColor" name="primaryColor" type="color" value="${color}" aria-label="Brand color">
@@ -187,7 +197,9 @@ export function registerBranding(app: FastifyInstance, deps: { db: Db; cfg: Conf
     );
   }
 
-  app.get('/admin/branding', { preHandler: orgAdmin }, (req, reply) => brandingPage(req, reply));
+  app.get<{ Querystring: { error?: string } }>('/admin/branding', { preHandler: orgAdmin }, (req, reply) =>
+    brandingPage(req, reply, req.query.error === 'toolarge' ? { error: 'That image is too large. Use one up to 1 MB.' } : {}),
+  );
 
   app.post<{ Body: Upload }>('/admin/branding', { preHandler: orgAdmin, preValidation: app.csrfProtection }, async (req, reply) => {
     const body = req.body;

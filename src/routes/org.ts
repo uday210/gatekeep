@@ -35,7 +35,7 @@ export const orgRoutes =
       landing: (t) => `/t/${t.slug}/dashboard`,
     };
     // Logo / icon uploads: fields land on req.body (files as Buffers), so CSRF reads body._csrf as usual.
-    await app.register(multipart, { attachFieldsToBody: 'keyValues', limits: { fileSize: 1024 * 1024, files: 1, fields: 20, fieldSize: 8192 } });
+    await app.register(multipart, { attachFieldsToBody: 'keyValues', limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 20, fieldSize: 8192 } });
     const { secondStep } = registerAuthPages(app, deps, area);
     registerBranding(app, deps, area);
     registerOrgAdmin(app, deps, area);
